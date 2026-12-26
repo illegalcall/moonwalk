@@ -1,0 +1,17 @@
+[project]
+name = "moonwalk-server"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "aiortc",
+    "aiohttp",
+    "pysilero-vad>=3.4.1",
+    "numpy>=2.5.5",
+    "transcribe-cpp>=0.6.0",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false

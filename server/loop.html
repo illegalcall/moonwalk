@@ -1,0 +1,212 @@
+<script>
+// Carries out one order of Claude's on the screen: look for this, do that. O is the order, with places in page pixels.
+const O = /*ORDER*/null;
+const PAST = 60, LEAD = 40;  // ms: the speed is measured over PAST, and a step lands about LEAD after its picture
+const LOST = 3000, DULL = 3, STUCK = 8000, TRIAL = 4000, STAY = 10000, OTHER = .25;
+
+// All that finds the thing. In: the marked box with the picture around it, or a colour and a size, and whether its size is
+// what counts. Out: its width and height, watch(f) which calls f(t, [{x, y (its middle), w, h, score (0 is the best), look,
+// cut (at the edge)}], or null when it cannot be told) for each picture, and differ(look, look), 0 for the same to 1; `sure`
+// when all it finds looks like the marked thing. Null when it cannot be told.
+async function eye(look, region, sized, turns) {
+  const far = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+  const groups = pixels => {
+    const all = [];
+    for (const p of pixels) {
+      let best = null, m = 70;
+      for (const g of all) { const d = far(g.c, p); if (d < m) { m = d; best = g; } }
+      if (best) { best.n++; for (let i = 0; i < 3; i++) best.c[i] += (p[i] - best.c[i]) / best.n; }
+      else if (all.length < 24) all.push({c: [p[0], p[1], p[2]], n: 1});
+    }
+    return all.sort((a, b) => b.n - a.n);
+  };
+  // The best of the nine shifts by one sample, as the picture is coarse.
+  const differ = (a, b) => Math.min(...[-9, -8, -7, -1, 0, 1, 7, 8, 9].map(d => {
+    const u = ((d + 12) & 7) - 4, both = a.map((p, i) => (i & 7) + u >= 0 && (i & 7) + u < 8 && b[i + d] ? +(far(p, b[i + d]) > 90) : -1).filter(v => v >= 0);
+    return both.reduce((q, v) => q + v, 0) / both.length;
+  }));
+  // The app finds it by its shape. A thing whose width or height changes, like a bar, is found by its colours.
+  if (look.pic && !sized) return {w: look.box[2], h: look.box[3], differ, sure: true, watch: f => page.on('find', s => f(s.t, s.things), {region, look: {...look, turns}})};
+  let colors, mix, around = [], w, h;
+  // Which of the thing's colours it is, -1 for none or when it is nearer to one around it.
+  const kind = (r, g, b) => {
+    let k = -1, m = 90;
+    for (let i = 0; i < colors.length; i++) { const c = colors[i], d = Math.abs(c[0] - r) + Math.abs(c[1] - g) + Math.abs(c[2] - b); if (d < m) { m = d; k = i; } }
+    if (k >= 0) for (const c of around) if (Math.abs(c[0] - r) + Math.abs(c[1] - g) + Math.abs(c[2] - b) < m) return -1;
+    return k;
+  };
+  if (look.color) [colors, mix, w, h] = [[look.color], [1], ...look.size];
+  else {
+    const im = new Image(); im.src = look.pic; await im.decode();
+    const ctx = new OffscreenCanvas(im.width, im.height).getContext('2d'); ctx.drawImage(im, 0, 0);
+    const d = ctx.getImageData(0, 0, im.width, im.height).data, [x, y, bw, bh] = look.box, inside = [], ring = [];
+    for (let j = 0; j < im.height; j++) for (let i = 0; i < im.width; i++) {
+      const at = (j * im.width + i) * 4;
+      if (i >= x - 6 && i < x + bw + 6 && j >= y - 6 && j < y + bh + 6) (i >= x && i < x + bw && j >= y && j < y + bh ? inside : ring).push([d[at], d[at + 1], d[at + 2], i, j]);
+    }
+    around = groups(ring).filter(g => g.n > .12 * ring.length).map(g => g.c);
+    colors = groups(inside).filter(g => g.n > .05 * inside.length && !around.some(b => far(b, g.c) < 80)).slice(0, 5).map(g => g.c);
+    if (!colors.length) return null;
+    const n = colors.map(() => 0); let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
+    for (const p of inside) { const k = kind(p[0], p[1], p[2]); if (k >= 0) { n[k]++; x0 = Math.min(x0, p[3]); x1 = Math.max(x1, p[3]); y0 = Math.min(y0, p[4]); y1 = Math.max(y1, p[4]); } }
+    const sum = n.reduce((a, b) => a + b, 0);
+    if (!sum) return null;
+    [mix, w, h] = [n.map(v => v / sum), x1 - x0 + 1, y1 - y0 + 1];
+  }
+  // Without what is thinner than 3 pixels: a line in the thing's colour that ends in it would make one thing of both.
+  const thick = (m, W, H) => {
+    const out = new Int8Array(W * H).fill(-1), nine = [0, 1, 2, W, W + 1, W + 2, 2 * W, 2 * W + 1, 2 * W + 2];
+    for (let y = 0; y < H - 2; y++) for (let x = 0; x < W - 2; x++) { const i = y * W + x; if (nine.every(d => m[i + d] >= 0)) for (const d of nine) out[i + d] = m[i + d]; }
+    return out;
+  };
+  const find = s => {
+    const all = Int8Array.from({length: s.w * s.h}, (_, i) => kind(s.rgb[i * 3], s.rgb[i * 3 + 1], s.rgb[i * 3 + 2]));
+    let out = parts(s, all.slice());
+    if (!out.length) out = parts(s, thick(all, s.w, s.h));
+    // It follows a slow change of the thing's main colour; the others are often only its edge.
+    const best = out.filter(p => !p.cut).sort((a, b) => a.score - b.score)[0], main = mix.indexOf(Math.max(...mix));
+    if (best && best.mean[main]) best.mean[main].forEach((v, e) => { colors[main][e] += .3 * (v - colors[main][e]); });
+    return out;
+  };
+  // The things in `m`, which holds the kind of each pixel and is used up.
+  const parts = (s, m) => {
+    const W = s.w, H = s.h, kx = region[2] / W, ky = region[3] / H, out = [];
+    for (let i = 0; i < W * H; i++) {
+      if (m[i] < 0) continue;
+      const q = [i], n = colors.map(() => 0); let a = W, b = 0, c = H, d = 0, N = 0;
+      n[m[i]]++; m[i] = -1;
+      const sum = colors.map(() => [0, 0, 0]);
+      while (q.length) {
+        const j = q.pop(), x = j % W, y = j / W | 0, k = kind(s.rgb[j * 3], s.rgb[j * 3 + 1], s.rgb[j * 3 + 2]);
+        for (let e = 0; e < 3; e++) sum[k][e] += s.rgb[j * 3 + e];
+        N++; if (x < a) a = x; if (x > b) b = x; if (y < c) c = y; if (y > d) d = y;
+        for (let u = -2; u <= 2; u++) for (let v = -2; v <= 2; v++) {
+          const X = x + u, Y = y + v, z = Y * W + X;
+          if (X >= 0 && X < W && Y >= 0 && Y < H && m[z] >= 0) { n[m[z]]++; m[z] = -1; q.push(z); }
+        }
+      }
+      const tw = (b - a + 1) * kx, th = (d - c + 1) * ky, cutX = a == 0 || b == W - 1, cutY = c == 0 || d == H - 1;
+      const fits = (v, r, cut) => v <= 1.5 * r + 2 * kx && (cut || v >= .6 * r - 2 * kx), same = n.reduce((q, v, k) => q + Math.min(v / N, mix[k]), 0);
+      if (fits(tw, w, cutX) && fits(th, h, cutY) && same > .55) out.push({x: region[0] + (a + b + 1) / 2 * kx, y: region[1] + (c + d + 1) / 2 * ky,
+        w: tw, h: th, score: Math.abs(Math.log(tw / w)) + Math.abs(Math.log(th / h)) + 1 - same, cut: cutX || cutY, look: sample(s, a, c, b, d), mean: sum.map((v, k) => n[k] && v.map(e => e / n[k]))});
+    }
+    return out;
+  };
+  const sample = (s, a, c, b, d) => Array.from({length: 64}, (_, i) => {
+    const z = (Math.round(c + (d - c) * ((i >> 3) + .5) / 8) * s.w + Math.round(a + (b - a) * ((i & 7) + .5) / 8)) * 3;
+    return [s.rgb[z], s.rgb[z + 1], s.rgb[z + 2]];
+  });
+  const width = Math.round(Math.min(region[2], 320, Math.max(16, region[2] / Math.max(1, Math.min(w, h) / 12))));
+  return {w, h, differ, watch: f => page.on('screen', s => f(s.t, find(s)), {region, width})};
+}
+
+(async () => {
+  const R = O.in, [SX, SY, SW, SH] = O.screen, out = page.act, clicks = !Array.isArray(O.do) && O.do === 'click';
+  const rules = Array.isArray(O.do) ? O.do.map(r => ({...r, last: -1e9, q: /^([xywh])\s*([<>])\s*(-?[\d.]+)$/.exec(r.when)})) : null;
+  let turn = 'loop', over = false, told = false, held = false, n = 0, t0 = 0, first = 0, seen = 0, last = null, path = [];
+  // What was reached since `from`: things gone after a click a second, else the share of the time in which all was well.
+  let from = 0, good = 0, all = 0, base = null, places = [], pointer = null;
+  // Things that were clicked, until they are gone; `alone`: no more clicks for it. `dull`: how many in a row did not react.
+  let clicked = [], dull = 0, acted = false;
+  const reached = t => clicks ? good / Math.max(.001, (t - from) / 1000) : good / Math.max(1, all);
+  const nearest = (p, all) => all.reduce((m, a) => Math.hypot(a.x - p.x, a.y - p.y) < Math.hypot(m.x - p.x, m.y - p.y) ? a : m, {x: 1e9, y: 1e9});
+  const same = (p, all) => { const a = nearest(p, all); return Math.hypot(a.x - p.x, a.y - p.y) < Math.max(12, E.w / 4) ? a : null; };
+  const within = (p, b) => p && Math.abs(p.x - b.x) <= b.w / 2 && Math.abs(p.y - b.y) <= b.h / 2;
+  const act = a => {
+    if (a.x !== undefined) pointer = a;
+    const thing = clicks && a.action === 'click' && places.find(p => within(a, p));
+    if (thing) {
+      let k = same(thing, clicked);
+      if (!k) clicked.push(k = {n: 0, out: 0, alone: turn === 'page'});
+      Object.assign(k, {x: thing.x, y: thing.y, look: thing.look, n: k.n + 1, at: performance.now()});
+    }
+    out(a);
+  };
+  page.act = a => { if (turn === 'page') { acted = true; act(a); } };
+  const release = () => { if (held) out({action: 'release'}); held = false; };
+  const where = all => all.slice(0, 6).map(p => `(${Math.round(p.x)}, ${Math.round(p.y)})`).join(', ');
+  const stop = why => { over = true; release(); page.tell(why); page.end(); };
+  const E = await eye(O.look, R, rules && rules.some(r => r.q && 'wh'.includes(r.q[1])), O.turns), untold = 'The loop cannot tell the thing in "look" from what is around it.';
+  if (!E) return stop(untold);
+  page.log('looks for a thing of', Math.round(E.w), 'x', Math.round(E.h));
+
+  E.watch((t, c) => {
+    if (over) return;
+    if (!c) return stop(untold);
+    const now = performance.now(), gone = O.gone_ms || 1500;
+    places = c;
+    t0 ||= t; from ||= t;
+    if (O.ms && t - t0 > O.ms) return stop(`The loop ran its ${O.ms} ms.`);
+    clicked = clicked.filter(k => {
+      const p = same(k, c);
+      if (p) { k.out = 0; k.x = p.x; k.y = p.y; k.now = p; }
+      else if (++k.out > 2) { good++; dull = 0; return false; }
+      return true;
+    });
+    const alone = clicked.filter(k => k.alone);
+    if (c.some(p => !same(p, alone))) { first ||= t; seen = t; told = false; }
+    else if (first && t - seen > gone + STAY) return stop('The loop has ended: nothing came any more.');
+    else if (first && t - seen > gone && !told) {
+      told = true;
+      page.tell(`Nothing left to do: for ${gone} ms the loop has not seen what it looks for. It acted ${n} times.`
+        + (alone.length ? ` Still there after its clicks, and left alone: ${where(alone)}.` : '') + ` It goes on when something comes in the next ${STAY / 1000} s.`);
+    }
+    else if (!first && O.look.pic && t - t0 > LOST) return stop('The loop has ended: it did not find the thing you marked.');
+    if (clicks && !n && !O.all && !E.sure && c.length > 1) {
+      const whole = c.filter(p => !p.cut).sort((a, b) => a.score - b.score), others = whole.filter(p => E.differ(whole[0].look, p.look) > OTHER);
+      if (others.length) return stop(`The loop has clicked nothing: things that look different fit what you marked, at ${where([whole[0], ...others])}. Choose: mark it more tightly or give "in"; "all":true takes them all.`);
+    }
+    const at = !c.length ? null : last && t - last.t < 400 ? c.reduce((a, b) => Math.hypot(a.x - last.x, a.y - last.y) < Math.hypot(b.x - last.x, b.y - last.y) ? a : b)
+      : c.reduce((a, b) => a.score < b.score ? a : b);
+    const holds = r => r.when === 'seen' ? !!at : r.when === 'gone' ? !at && !!first : !!at && (r.q[2] === '>' ? at[r.q[1]] > +r.q[3] : at[r.q[1]] < +r.q[3]);
+
+    all++;
+    if (!clicks) good += rules ? (at || rules.some(r => !r.q)) && !rules.some(holds) : !!at && within(pointer, at);
+    if (clicks && turn === 'loop' && dull >= DULL) return stop(`The loop has ended: the last ${DULL} things it clicked did not react, at ${where(alone.slice(-DULL))}. To press one thing again and again, use a rule with "when":"seen".`);
+
+    if (O.page && base === null && t - from > TRIAL) {
+      base = reached(t); turn = 'page'; release();
+      document.body.append(document.createRange().createContextualFragment(O.page));
+      [from, good, all] = [t + 1000, 0, 0];  // it has a second to begin
+    } else if (turn === 'page') {
+      if (t < from) good = all = 0;
+      if (t < from || t - from <= TRIAL && (acted || clicks || rules)) return;  // to follow, it has to act within its second
+      const mine = reached(t), better = acted && mine > base;
+      page.log(`your page reached ${mine.toFixed(2)}, the loop ${base.toFixed(2)}: the ${better ? 'page' : 'loop'} goes on`);
+      if (better) return over = true;
+      turn = 'loop'; dull = 0; release(); out({action: 'release'});
+    }
+
+    if (rules) for (const r of rules) {
+      const off = r.q && at ? Math.abs(at[r.q[1]] - r.q[3]) : 0;
+      if (!holds(r)) { r.since = 0; continue; }
+      if (!r.since) [r.since, r.start, r.n] = [t, off, 0];
+      if (t - r.last < (r.every || (r.pace ||= 300))) continue;
+      if (r.q && r.n >= 12 && t - r.since > STUCK && off >= r.start) return stop(`The loop has ended: ${r.when} for ${STUCK / 1000} s, and its step changes nothing.`);
+      if (r.q && !r.every) {
+        if (t - r.last < 1500 && off >= r.off) r.pace = Math.max(50, r.pace / 2);
+        else if (rules.some(o => o !== r && t - o.last < 400)) r.pace = Math.min(1000, r.pace * 1.5);
+      }
+      r.off = off; r.last = t; r.n++; n++; act(r.step);
+      if (n % 20 === 1) page.log(r.when, at && Math.round(at.x), at && Math.round(at.y), 'every', r.every || r.pace, 'ms');
+    } else if (clicks) {
+      const click = p => { n++; act({action: 'click', x: Math.round(p.x), y: Math.round(p.y)}); };
+      for (const k of clicked) {
+        if (k.alone || k.out || now - k.at < 300 * 2 ** (k.n - 1)) continue;
+        if (E.differ(k.look, k.now.look) > OTHER) { k.alone = true; dull = 0; }  // the click did something
+        else if (k.n < 3) click(k);
+        else { k.alone = true; dull++; page.log('no reaction to 3 clicks, left alone:', where([k])); }
+      }
+      const fresh = c.filter(p => !same(p, clicked)).sort((a, b) => a.score - b.score)[0];
+      if (fresh) click(fresh);
+    } else if (at) {
+      path = path.filter(p => t - p.t < PAST);
+      const f = path[0], d = f && t > f.t ? t - f.t : 0, vx = d ? (at.x - f.x) / d : 0, vy = d ? (at.y - f.y) / d : 0, inside = (v, a, b) => Math.round(Math.min(a + b - 1, Math.max(a, v)));
+      const p = {x: inside(at.x + vx * LEAD, SX, SW), y: inside(at.y + vy * LEAD, SY, SH)};
+      path.push({x: at.x, y: at.y, t}); n++;
+      if (O.do === 'hold' && !held) { held = true; act({action: 'press', ...p}); } else act({action: 'move', ...p});
+    }
+    if (at) last = {x: at.x, y: at.y, t};
+  });
+})();
+</script>

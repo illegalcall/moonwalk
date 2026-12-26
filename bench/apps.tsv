@@ -1,0 +1,10 @@
+# id	app	fixture	instruction	check	spoken (when a path would have to be dictated)	spoken check
+saf_open	Safari	third.html	In Safari, open the page file:///tmp/mw/safari-test/index.html.	page=/tmp/mw/safari-test/index.html	In Safari, go to the home page with the link on this page.	page=/tmp/mw/safari-test/index.html
+saf_link	Safari	index.html	In Safari, follow the link to the second page.	page=/tmp/mw/safari-test/second.html	-	-
+saf_newtab	Safari	index.html	In Safari, open a new tab and load file:///tmp/mw/safari-test/third.html in it.	page=/tmp/mw/safari-test/third.html;newtab	In Safari, open a new tab.	newtab
+fin_new	Finder	-	In Finder, create a new folder named alpha in the open folder.	files=alpha/	In Finder, create a new folder named alpha in the open folder.	files~alpha/
+fin_rename	Finder	alpha	In Finder, rename the folder alpha to beta.	files=beta/	-	-
+fin_goto	Finder	inner	In Finder, use Go to Folder to open /tmp/mw/finder-test/inner.	files=inner/;folder=/tmp/mw/finder-test/inner	In Finder, open the folder called inner.	files=inner/;folder=/tmp/mw/finder-test/inner
+note_new	Notes	-	In Notes, create a new note that says moonwalk test alpha.	note=moonwalk test alpha	-	-
+note_line	Notes	moonwalk test alpha	In Notes, add a second line to the open note that says moonwalk test beta.	note=moonwalk test alpha moonwalk test beta	-	-
+note_replace	Notes	moonwalk test alpha	In Notes, replace the last word of the open note, alpha, with gamma.	note=moonwalk test gamma	-	-

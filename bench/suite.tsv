@@ -1,0 +1,10 @@
+# id	app	fixture	instruction	check
+te_bold	TextEdit	empty	In TextEdit, type alpha beta and make the whole line bold.	text=alpha beta;bold
+te_delete_word	TextEdit	alpha beta gamma	In TextEdit, delete the word beta using the keyboard, so the text reads alpha gamma.	text=alpha gamma
+te_undo	TextEdit	keep this	In TextEdit, type the word oops at the end of the text, then undo that typing.	text=keep this;typed=oops
+calc_buttons	Calculator	-	In Calculator, clear it, then compute 7 times 6 by clicking its buttons.	display=42
+calc_typing	Calculator	-	In Calculator, clear it, then compute 81 divided by 9 by typing on the keyboard.	display=9
+calc_recompute	Calculator	-	In Calculator, clear it and compute 15 plus 27.	display=42
+calc_percent	Calculator	-	In Calculator, clear it, then compute 50 percent of 80.	display=40
+# calc_sign needs the Change Sign button on screen; in RPN mode it can be below the bottom edge.
+calc_sign	Calculator	-	In Calculator, clear it, enter 12 and change its sign to negative.	env;display=-12

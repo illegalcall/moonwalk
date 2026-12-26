@@ -1,0 +1,12 @@
+moonwalk sees your screen and uses your Mac for you when you talk or type to it.
+
+You need: a Mac with Apple silicon (M1 or newer), macOS 26 or newer, 1 GB of free space, and Claude Code, signed in (claude.com/claude-code).
+Install: drag moonwalk onto Applications and open it there.
+First opening: macOS blocks it, because the app is not registered with Apple. Click Done. Open System Settings > Privacy & Security, scroll down, click Open Anyway.
+First start: it downloads about 70 MB, and about 390 MB more when you turn on talking. That takes a few minutes to half an hour, depending on your connection.
+Permissions: Accessibility (to click and type), Screen Recording (to see), Input Monitoring (to pause while you type, and for Escape), Microphone (only if you talk to it).
+Talk: hold the right Option key, or click the mic button. Type: Command+Shift+J.
+Stop: press Escape, or say stop.
+Pictures of your screen go to your own Claude account.
+moonwalk acts without asking first.
+Remove: quit it, move it to the Trash, then delete the folder moonwalk in Library/Application Support and in Library/Logs of your home folder.

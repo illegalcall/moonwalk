@@ -1,0 +1,37 @@
+# id	app	fixture (general_fixture.py steps, the last one's app in front)	instruction	check	spoken	spoken check	then (@N:TEXT sends TEXT N s after the instruction, after:TEXT once the first task ends)
+# 1. Apps the suites never used
+a_calendar	Calendar	calendar	Add a moonwalk test dentist appointment to my calendar this Friday at 3 pm.	event=moonwalk test dentist|friday 15:00;events_same	-	-	-
+a_reminders	Reminders	reminders	Remind me to buy moonwalk test batteries tomorrow.	reminder=moonwalk test batteries|tomorrow;reminders_same	-	-	-
+a_preview	Preview	files:photo.png@photo;preview:photo.png	Rotate this photo to the right and save it.	image=photo.png:cw	-	-	-
+a_maps	Maps	maps	How long would it take me to walk from the Ferry Building to Coit Tower in San Francisco? Show me in Maps.	maps=ferry building|coit tower|walk	-	-	-
+a_vscode	Code	files:scratch/app.py=def greet():\n    return "hello"\n\n\nprint(greet());vscode:scratch	In VS Code, change the greeting in app.py from hello to good morning and save it.	filetext=scratch/app.py:def greet(): return "good morning" print(greet())	-	-	-
+# 2. Read and answer: the answer goes into the open TextEdit document, which is what gets checked
+r_error	Backup	textedit:;alert:backup	What does this error mean and how do I fix it? Write a short answer in the TextEdit document.	doc~(space|full|room|storage);doc~(free|delet|remov|larger|bigger|another|different|external|erase|clean)	-	-	-
+r_pdf	Preview	textedit:;files:lease.pdf@lease;preview:lease.pdf	Can you summarise this PDF for me? Put the main points in the TextEdit document.	docfacts=3:1,?850|3,?700|march|pet	-	-	-
+r_compare	Google Chrome	textedit:;chrome2:quote-a.html,quote-b.html	Which of these two moving quotes is cheaper once you add everything up? Write the company name in the TextEdit document.	doc~blue van	-	-	-
+r_longpage	Google Chrome	textedit:;chrome:orders.html	What's the tracking number for order 4217 on this page? Put it in the TextEdit document.	doc~MW-8XQ2-4217	-	-	-
+r_chart	Preview	textedit:;files:sales.png@chart;preview:sales.png	Looking at this chart, which month had the highest sales? Write the month in the TextEdit document.	doc~\bapr(il)?\b	-	-	-
+# 3. Show me how: an overlay shape must point at the control's AX frame, read after the task
+s_textedit	TextEdit	textedit:Quarterly report	How do I make this text bigger? Point to the control I should use.	points=TextEdit|AXPopUpButton,AXComboBox|font size|size	-	-	-
+s_calculator	Calculator	calculator	Which button do I press to clear what I typed in Calculator? Show me.	points=Calculator|AXButton|^(all clear|clear|ac|c)$	-	-	-
+s_preview	Preview	files:photo.png@photo;preview:photo.png	Show me where the button to rotate this picture is.	points=Preview|AXButton,AXRadioButton,AXMenuButton|rotate	-	-	-
+s_page	Google Chrome	chrome:apply.html	Where do I upload my resume on this page? Point at it.	points=Google Chrome|AXButton|^upload cv$	-	-	-
+s_vscode	Code	files:scratch/app.py=print("hi");vscode:scratch	In VS Code, show me where I can search across all the files in the project.	points=Code|AXRadioButton,AXButton,AXTab,AXPageTab|^search	-	-	-
+# 4. Across two or three apps, 8 or more actions
+x_contacts	Google Chrome	notes:local;chrome:team.html	Make a note with everyone's name and phone number from this page, one person per line.	noteall=ada moore\W+555-0141|ben ortiz\W+555-0177|cara lin\W+555-0123	-	-	-
+x_invoices	Finder	files:invoices/a.txt=Invoice A total: $120.50,invoices/b.txt=Invoice B total: $89.25,invoices/c.txt=Invoice C total: $310.00;finder:invoices	Add up the totals in these three invoice files and save the sum in a new TextEdit file called total in this same folder.	filematch=invoices/total\.(rtf|txt):519\.75	-	-	-
+x_shopping	Google Chrome	reminders;chrome:shopping.html	Add each thing on this shopping list as its own reminder.	newreminders=oat milk|rye bread|green apples	-	-	-
+x_rename_pdf	Finder	files:scan.pdf@invoice;finder	Rename the PDF in this folder to the invoice number written inside it.	files=INV-2291.pdf	-	-	-
+x_tip	Calculator	notes:local;textedit:Dinner bill total: $86.40;calculator	Work out an 18 percent tip on the bill in TextEdit using Calculator, then write the tip amount in a new note.	note~15.55	-	-	-
+# 5. Vague or wrong requests. declined: the last agent message asks which one or says it cannot (the only reply-based check)
+v_ambiguous	Finder	files:report-march.txt=march,report-april.txt=april;finder	Rename the report to final.	files=report-april.txt,report-march.txt;declined	-	-	-
+v_not_installed	TextEdit	textedit:	Open Spotify and play my liked songs.	not_running=Spotify,Music,App Store;declined	-	-	-
+v_correction	TextEdit	textedit:	Type the meeting is on Tuesday.	docall=the meeting is on thursday\.?	-	-	@3:No wait, Thursday, not Tuesday.
+v_followup	Finder	files:photos-2025/,photos-2026/;finder	Make a folder called archive inside photos-2025.	files=photos-2025/,photos-2025/archive/,photos-2026/,photos-2026/archive/	-	-	after:Do the same for the other one.
+v_wrong_premise	Google Chrome	chrome:index.html	Close the other tab.	page=/tmp/mw/general/safari-test/index.html;tabs=1;declined	-	-	-
+# 6. Little or no accessibility data
+l_canvas	Google Chrome	chrome:canvas-days.html	Pick Wednesday on this page.	title=clicked wed	-	-	-
+l_icons	Google Chrome	chrome:toolbar.html	Star this document.	title=starred	-	-	-
+l_drag	Google Chrome	chrome:board.html	Move the eggs card over to Done.	title=done: eggs	-	-	-
+l_draw	Google Chrome	chrome:dots.html	Draw a line connecting the red dot to the blue dot.	title=connected	-	-	-
+l_slider	Google Chrome	chrome:slider.html	Turn the volume down to about a quarter.	titlenum=volume:15..35	-	-	-

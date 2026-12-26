@@ -1,0 +1,15 @@
+{
+  "originHash" : "0adfca4ec36733312e2250dc78a6630b423af3a55d25c6fc55d568b3d739e934",
+  "pins" : [
+    {
+      "identity" : "webrtc",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/stasel/WebRTC.git",
+      "state" : {
+        "revision" : "bd2581ba9b7303ce058fc29bf8b387736991a930",
+        "version" : "159.0.0"
+      }
+    }
+  ],
+  "version" : 3
+}

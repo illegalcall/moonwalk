@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>mwcaps</title>
+<style>body{font:16px -apple-system;margin:20px} #zone{width:420px;height:170px;border:3px dashed #888;display:grid;place-items:center}
+#zone.armed{border-color:#26f} #cover{position:absolute;background:#fda;opacity:.95} .tall{height:2500px}</style>
+<h1 id="h"></h1>
+<p><button onclick="ev('click',{name:'Save draft'})">Save draft</button> <button onclick="ev('click',{name:'Open panel'})">Open panel</button>
+<button id="under" onclick="ev('click',{name:'Hidden action'})">Hidden action</button> <a href="page?n=2">Second page</a>
+<input aria-label="Title field" id="field"></p>
+<div id="zone" role="button" aria-label="Upload area">Upload area</div>
+<p>Alpha lunar one. Beta lunar two. Gamma lunar three. <span id="copyme">copy this sentence</span></p>
+<div class="tall"></div><p>The last lunar is at the bottom.</p>
+<script>
+// mode=armed: like upload pages, the zone accepts drops only 150 ms after the first dragenter. mode=reject: never.
+const q=new URLSearchParams(location.search), mode=q.get('mode')||'armed', n=q.get('n')||'1';
+const ev=(kind,d={})=>fetch('event',{method:'POST',keepalive:true,body:JSON.stringify({kind,n,mode,...d})}).catch(()=>{});
+document.title='mwcaps '+n; document.getElementById('h').textContent='moonwalk capabilities page '+n;
+const zone=document.getElementById('zone'); let armed=false, timer;
+document.addEventListener('dragenter',()=>{ if(mode==='armed'&&!timer) timer=setTimeout(()=>{armed=true;zone.className='armed'},150) });
+document.addEventListener('dragover',e=>{ if(armed&&zone.contains(e.target)){e.preventDefault();e.dataTransfer.dropEffect='copy'} });
+document.addEventListener('drop',async e=>{ e.preventDefault(); const files=[];
+  for(const f of e.dataTransfer.files){const b=new Uint8Array(await f.arrayBuffer());let s=0;for(const x of b)s=(s*31+x)>>>0;files.push([f.name,f.size,s])}
+  ev('drop',{files}) });
+if(q.get('cover')){const r=document.getElementById('under').getBoundingClientRect(),c=document.createElement('div');c.id='cover';
+  c.style.cssText=`left:${r.x-4}px;top:${r.y-4}px;width:${r.width+8}px;height:${r.height+8}px`;c.textContent='overlay';document.body.append(c)}
+visualViewport.addEventListener('resize',()=>ev('zoom',{scale:visualViewport.scale,dpr:devicePixelRatio}));
+addEventListener('scroll',()=>ev('scroll',{y:Math.round(scrollY)}));
+addEventListener('pageshow',e=>ev('show',{type:performance.getEntriesByType('navigation')[0].type,persisted:e.persisted,scale:visualViewport.scale}));
+addEventListener('pagehide',()=>ev('hide'));
+document.addEventListener('visibilitychange',()=>ev('visible',{state:document.visibilityState}));
+document.getElementById('field').addEventListener('input',e=>ev('input',{value:e.target.value}));
+</script></html>
