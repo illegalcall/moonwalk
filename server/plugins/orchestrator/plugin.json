@@ -1,0 +1,1 @@
+{"name": "Orchestrator", "command": ["python3", "orchestrator.py"], "needs": "~/.ao/running.json"}
