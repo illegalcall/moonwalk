@@ -3,6 +3,7 @@ import json
 import re
 from pathlib import Path
 
+from quote import quote
 from safety import RISKY_TEXT, needs_review
 
 LOOP = Path(__file__).with_name("loop.html").read_text()
@@ -114,7 +115,7 @@ def placed(order, view, elements, picture):
         under = [e for e in elements.values() if len(f := e.get("frame") or []) == 4 and 0 <= x - f[0] <= f[2] and 0 <= y - f[1] <= f[3]]
         name = str(min(under, key=lambda e: e["frame"][2] * e["frame"][3]).get("name") or "") if under else ""
         if RISKY_TEXT.search(name):
-            raise ValueError(f"a loop may not press {json.dumps(name[:60])}: do that with a step of your own")
+            raise ValueError(f"a loop may not press {quote(name[:60])}: do that with a step of your own")
 
     def box(v):
         if not isinstance(v, str):
@@ -166,7 +167,7 @@ def fill(step, page, view, screen, elements=None, picture=None, wish=None):
             raise ValueError("no page is running to change; send a whole one")
         for old, new in change:
             if html.count(old) != 1:
-                raise ValueError(f"{json.dumps(old[:80])} is in the page {html.count(old)} times, not once")
+                raise ValueError(f"{quote(old[:80])} is in the page {html.count(old)} times, not once")
             html = html.replace(old, new)
         step |= {k: page[k] for k in ("title", "how", "uses", "steps")} | {"html": html, "keeps": True}
         step |= {k: page[k] for k in ("size", "corner") if k in page}
@@ -217,7 +218,7 @@ def early(text):
 
 
 def name(state, page=None):
-    return f"Your {'loop' if page and 'loop' in page and 'page' not in page else 'page'} {json.dumps(state.get('title', ''))}"
+    return f"Your {'loop' if page and 'loop' in page and 'page' not in page else 'page'} {quote(state.get('title', ''))}"
 
 
 def note(state, log="", page=None):

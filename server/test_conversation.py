@@ -1138,3 +1138,21 @@ def test_a_request_right_after_a_stop_is_done_though_the_stopped_call_ends_late(
         assert not s.queue and not [m for m in s.channel.sent if m["type"] in ("error", "computer.plan")]
         await s.model.close()
     asyncio.run(scenario())
+
+
+def test_words_in_other_scripts_reach_the_planner_as_letters():
+    said = "कल \"दूध\" लाना 🙂"
+    old = {"kind": "handover", "text": f"{claude_cli.HANDOVER}\nRequest: {json.dumps(said)}\n  you: C:\\\\u0915"}
+    text = claude_cli.handover_text([old, {"kind": "turn", "instruction": said, "last": "none"}])
+    assert text.count(f"Request: {json.dumps(said, ensure_ascii=False)}") == 2 and text.count("\\u") == 1  # a path stays
+    assert '"कल"' in claude_cli.ax_lines([{"id": "e1", "role": "AXLink", "name": "कल"}])
+
+
+def test_a_line_break_of_another_kind_does_not_cut_a_request_or_a_name():
+    said = "eins\u2028zwei\u2029drei\x85vier कल"
+    text = claude_cli.handover_text([{"kind": "turn", "instruction": said, "last": "none"}])
+    for _ in range(2):
+        text = claude_cli.handover_text([{"kind": "handover", "text": text}])
+        _, line = text.splitlines()
+        assert json.loads(line.removeprefix("Request: ")) == said and "कल" in line
+    assert len(claude_cli.ax_lines([{"id": "e1", "role": "AXLink", "name": said, "value": said}]).splitlines()) == 1

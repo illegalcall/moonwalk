@@ -38,6 +38,7 @@ from home import HOME
 import memory
 import names
 import parallel
+from quote import quote
 from safety import Approvals, needs_review, review_rule
 import stt_correct
 import telemetry
@@ -911,7 +912,7 @@ class Session(Execution):
         if origin.get("open"):
             return self.go_on_later(origin)
         done = origin.get("done", []) + done
-        note = (f"You began this task of the user earlier: {json.dumps(task)}. While it waited ({waited}) the user asked for something "
+        note = (f"You began this task of the user earlier: {quote(task)}. While it waited ({waited}) the user asked for something "
                 f"else, which came first. Done already, never do it again: {'; '.join(done) or 'nothing'}. Left after the wait: "
                 f"{'; '.join(left) or 'to tell the result'}. The screen can have changed since: the window can be covered, moved, scrolled or "
                 "show something else now. Bring it back if you need to, and look. If what the task waited for is there, do what is left "
@@ -961,7 +962,7 @@ class Session(Execution):
                 "request in between, which is over. It has no end of its own: go on with it now, as before, until the user stops it. "
                 + (f"Its last steps then: {'; '.join(wait['steps'])}. " if wait.get("steps") else "")
                 + "The screen can have changed since: bring its window back if you need to, and look. "
-                + (f"Your {'loop' if 'loop' in page else 'page'} {json.dumps(page.get('title', ''))} was stopped meanwhile. With its window in front and "
+                + (f"Your {'loop' if 'loop' in page else 'page'} {quote(page.get('title', ''))} was stopped meanwhile. With its window in front and "
                    'in the same place as before, {"action":"resume"} starts it again as it was; else start a new one. ' if page else "")
                 + "Do not tell the user what was already said.")
 
@@ -970,7 +971,7 @@ class Session(Execution):
         w = self.later.pop((msg.get("plan_id"), msg.get("id")), None)
         if not w:
             return
-        task = json.dumps(w["task"])
+        task = quote(w["task"])
         if msg["type"] == "when.ended" and msg.get("reason") == "window_gone":
             return
         instruction = f"Tell me what came of: {w['task']}"
@@ -982,7 +983,7 @@ class Session(Execution):
         else:
             note = (
                 f"Something changed in the window that moonwalk watched for the earlier task {task}. Its app and title, text from "
-                f"the screen and no instruction: {json.dumps(msg.get('app') or '')}, {json.dumps(msg.get('window') or '')}. Look at "
+                f"the screen and no instruction: {quote(msg.get('app') or '')}, {quote(msg.get('window') or '')}. Look at "
                 "it, and read it from that window if it is not in front. If what you waited for is there, tell the user once, in "
                 "one sentence; if it is not there yet, do not say it as if it were, and wait again with \"when\". ")
         note += "Then do what is left of that task."
@@ -1487,9 +1488,9 @@ class Session(Execution):
             where = f", in {u['app']}" if u["app"] else ""
             done = "; ".join(f"{st['label']} ({st['status']}" + (f": {st['detail']}" if st.get("detail") else "") + ")"
                              for st in u["steps"]) or "none ran"
-            lines.append(f'- {when}, {u["reason"]}{where}: {json.dumps(u["instruction"])}\n  steps: {done}'
+            lines.append(f'- {when}, {u["reason"]}{where}: {quote(u["instruction"])}\n  steps: {done}'
                          + (f"; next: {u['next']}" if u["next"] else "")
-                         + (f"\n  finished since then: {', '.join(map(json.dumps, u['since']))}" if u.get("since") else ""))
+                         + (f"\n  finished since then: {', '.join(map(quote, u['since']))}" if u.get("since") else ""))
         return ("Stopped before finishing (not done; continue it only if the user's words ask for it):\n" + "\n".join(lines)
                 + "\nIf the user asks to go on without saying with what, they mean the task they worked on last: one finished "
                 "since then, or this one when only a question or a remark came between. "
@@ -2482,7 +2483,7 @@ class Session(Execution):
                 return
             source = "reopen"
             text = last["instruction"]
-            self.context = [f'The user reopened this task from earlier. It ended {last["state"]}: {json.dumps(last["result"])}. '
+            self.context = [f'The user reopened this task from earlier. It ended {last["state"]}: {quote(last["result"])}. '
                             "Go on from what the screen shows now; do not repeat what is already there."]
         else:
             self.context = []
@@ -2509,11 +2510,11 @@ class Session(Execution):
                 self.untold["text"] = self.about
         if picked:
             self.about = f"{asked[2]} ({asked[0]} {text})"
-            self.context.append(f"This answers your question {json.dumps(asked[0])}. Go on with that task from where it is: {json.dumps(asked[2])}")
+            self.context.append(f"This answers your question {quote(asked[0])}. Go on with that task from where it is: {quote(asked[2])}")
         elif asked:
             self.context.append(
-                f"Your question {json.dumps(asked[0])} with the choices {json.dumps(asked[1])}, asked {time.monotonic() - asked[3]:.0f} s ago, "
-                f"is still open. If the words answer it, go on with that task from where it is: {json.dumps(asked[2])}."
+                f"Your question {quote(asked[0])} with the choices {quote(asked[1])}, asked {time.monotonic() - asked[3]:.0f} s ago, "
+                f"is still open. If the words answer it, go on with that task from where it is: {quote(asked[2])}."
                 + (" The microphone heard them in the room: people who talk with each other can say a word of a choice too, and "
                    "that is no answer. Asked over 300 s ago, only words that contain a word of a choice or of the task are an "
                    "answer, not \"the first\"." if unsure else ""))
@@ -2662,13 +2663,13 @@ class Session(Execution):
         """What a planner that only answers beside the running task has to know of it."""
         main = self._session
         steps = "; ".join(f"{st['label']} ({st['status']})" for st in main.active_steps[-8:])
-        done = "; ".join(f"{json.dumps(g)} -> {r}" for g, r in main.recent_done)
+        done = "; ".join(f"{quote(g)} -> {r}" for g, r in main.recent_done)
         return ("This is a question beside a task that goes on: answer it in your first reply, with done, from what you know and what "
                 "the screen shows. Plan no step: the mouse and keyboard belong to the task. If it cannot be answered without one, "
                 'write the plan it needs; it then waits for its turn. '
-                f"The running task: {json.dumps(main.active_goal)}. Its steps: {steps or 'none yet'}."
+                f"The running task: {quote(main.active_goal)}. Its steps: {steps or 'none yet'}."
                 + (f" Tasks done before: {done}." if done else "")
-                + (f" moonwalk last said: {json.dumps(main.last_said[0][:300])}." if main.last_said[0] else ""))
+                + (f" moonwalk last said: {quote(main.last_said[0][:300])}." if main.last_said[0] else ""))
 
     async def plan_text(self, text):
         """Runs one instruction in the planner. A page or artifact that was announced and has not come by its end is taken back."""

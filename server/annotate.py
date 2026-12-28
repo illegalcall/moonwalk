@@ -5,6 +5,8 @@ import json
 import math
 import re
 
+from quote import quote
+
 DEFAULT_COLOR = "#38bdf8"
 SPARKLE_COLOR = "#facc15"
 LABEL_COLOR = "#ffffff"
@@ -198,7 +200,7 @@ def drawings_note(drawings: list[dict]) -> str:
     if not drawings:
         return "Your drawings on screen now: none."
     return "Your drawings on screen now (the screenshot leaves them out): " + "; ".join(
-        f"{d['id']} {d.get('kind')}" + (f" {json.dumps(d['text'])}" if d.get("text") else "")
+        f"{d['id']} {d.get('kind')}" + (f" {quote(d['text'])}" if d.get("text") else "")
         + f" [{','.join(str(v) for v in d.get('frame') or [])}]" + (" kept" if d.get("keep") else "") for d in drawings) + "."
 
 

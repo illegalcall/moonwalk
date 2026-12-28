@@ -28,6 +28,7 @@ from local_voice import DICTATION_GAP_S, LocalVoice, new_local
 from pictures import (FINE_TILES, LONG_EDGE, PICTURE_LONG_EDGE, View, crop, cut, encode_frame, image, is_canvas_context, lost_tiles,
                       names_element, should_crop_window, step_showed)
 from pictures import MAX_IMAGE_TOKENS, jpeg  # noqa: F401  for eyes.py and models.py
+from quote import quote
 from replies import MAX_POINTS, ReplyScanner, _reply, parse_choices, parse_points, points_text
 from results import (_inside, _same, carried_out, describe_plan, describe_result, displays_note, failure_note, look_limit, mark_plan, new_name,
                       says_more, shows_result, still_there, unchecked_drag, windows_note)
@@ -157,12 +158,13 @@ def handover_text(log, before=""):
     for e in log:
         kind = e.get("kind")
         if kind == "handover":
-            lines += e["text"].splitlines()[1:]  # the earlier handover, without its heading
+            # The earlier handover, without its heading. Older versions wrote other letters than English as codes such as \u0915.
+            lines += re.sub(r"(?<!\\)(?:\\u(?!00|202[89])[0-9a-f]{4})+", lambda m: json.loads(f'"{m[0]}"'), e["text"]).splitlines()[1:]
         elif kind == "forgot":
             if leave_out(lines, e["note"]) or says(before, e["note"], 0.25):
                 lines.append(removed_note(e["note"], e.get("now")))
         elif kind == "job":
-            lines.append(f'Done in parallel: {json.dumps(e["instruction"])} ({e["state"]}): {e["said"]}')
+            lines.append(f'Done in parallel: {quote(e["instruction"])} ({e["state"]}): {e["said"]}')
         elif kind == "turn":
             lines += [f"Handled without you: {h.strip()[2:]}" for h in e.get("handled", "").splitlines() if h.strip()]
             if task is None or not e["instruction"].startswith(task["instruction"]):
@@ -176,7 +178,7 @@ def handover_text(log, before=""):
                 lines.append(f"  you: {' '.join(e['reply'].split())}")
             where = " / ".join(x for x in (e.get("app"), e.get("window")) if x)
             task["said"] = task.get("said") or e.get("at")
-            lines[task["at"]] = f"Request: {json.dumps(task['instruction'])}" + (f" (in {where})" if where else "") + (
+            lines[task["at"]] = f"Request: {quote(task['instruction'])}" + (f" (in {where})" if where else "") + (
                 f", {clock.day(task['said'])}" if task["said"] else "")
         elif kind == "end":
             if task is not None:
@@ -760,7 +762,7 @@ def ax_lines(elements, view=View()):
     for e in elements:
         frame = ",".join(map(str, view.pixels(e["frame"]))) if e.get("frame") else ""
         role = e.get("role", "")
-        line = f'{e.get("id")} {role} {json.dumps(e.get("name") or "")} [{frame}]'
+        line = f'{e.get("id")} {role} {quote(e.get("name") or "")} [{frame}]'
         if "value" in e and e["value"] is not None and role != "AXSecureTextField":
             val = e["value"]
             if isinstance(val, bool):
@@ -768,7 +770,7 @@ def ax_lines(elements, view=View()):
             elif isinstance(val, (int, float)):
                 line += f" val={val}"
             elif isinstance(val, str) and val != "":
-                line += f" val={json.dumps(val[:40])}"
+                line += f" val={quote(val[:40])}"
         if e.get("focused") is True:
             line += " focused"
         if e.get("selected") is True:
@@ -1424,7 +1426,7 @@ class ClaudeCLI(LocalVoice):
             if fact.casefold() in known or any(e.get("kind") == "forgot" and says(fact, e["note"], 0.5) for e in later):
                 continue
             # The words shown as the user's own must be theirs, not the model's.
-            quoted = request and f"Request: {json.dumps(request)}" in source
+            quoted = request and f"Request: {quote(request)}" in source
             if not said or quoted and not says(request, fact, 0.5):
                 summary = " ".join(p for p in re.split(r"(?<=[.!?])\s+", summary) if not says(p, fact, 1))
                 continue
@@ -1974,10 +1976,10 @@ class ClaudeCLI(LocalVoice):
                 zip(("x", "y", "width", "height"), e["frame"])))), key=lambda e: e["frame"][2] * e["frame"][3], default=None)
             out = "at ({},{})".format(*self.view.pixels(p))
             if d and d.get("name"):
-                out += f' on display {d.get("id")} {json.dumps(d["name"])}'
+                out += f' on display {d.get("id")} {quote(d["name"])}'
             if not _inside(p, self.s.screen or {}):
                 return out + ", which the screenshot does not show"
-            return out + (f', over {under["id"]} {under.get("role", "")} {json.dumps(under.get("name") or "")}' if under else "")
+            return out + (f', over {under["id"]} {under.get("role", "")} {quote(under.get("name") or "")}' if under else "")
         spoke = self.asked_pointer
         if spoke and (not now or math.dist(spoke, now) > 3):
             return f"\nMouse pointer: {place(spoke)}, when the user began to speak" + (f"; now {place(now)}." if now else ".")
@@ -2034,7 +2036,7 @@ class ClaudeCLI(LocalVoice):
             texts, self.texts = self.texts, []
         app = s.ax_app or s.frontmost_app
         win = s.ax_window or getattr(s, "window_title", None)
-        text = f"Instruction: {instruction}\nFrontmost: app {json.dumps(app)}, window {json.dumps(win)}\n"
+        text = f"Instruction: {instruction}\nFrontmost: app {quote(app)}, window {quote(win)}\n"
         if not self.history_note and not self.quiet and hasattr(s, "take_local_summary_note"):
             if local_note := s.take_local_summary_note():
                 self.history_note = local_note
@@ -2044,7 +2046,7 @@ class ClaudeCLI(LocalVoice):
             text += s.clock_line() + "\n"
             meta["at"] = s.said_at or time.time()
         if self.persist and not self.quiet and hasattr(s, "take_job_notes") and (jobs := s.take_job_notes()):
-            text = "".join(f"Done in parallel since your last turn: {json.dumps(i)} ({st}): {said}\n" for i, st, said in jobs) + text
+            text = "".join(f"Done in parallel since your last turn: {quote(i)} ({st}): {said}\n" for i, st, said in jobs) + text
             self.log += [{"kind": "job", "instruction": i, "state": st, "said": said} for i, st, said in jobs]
         if self.stopped_note:
             text = self.stopped_note + "\n" + text
@@ -2078,7 +2080,7 @@ class ClaudeCLI(LocalVoice):
             self.sent_ax_version = (s.ax_version, self.view)
         for app_read, window, read in texts:
             if read and read != s.window_text:  # the last one read stands under the elements
-                text += f"\nText you read before that, app {json.dumps(app_read)}, window {json.dumps(window)}:\n{read}"
+                text += f"\nText you read before that, app {quote(app_read)}, window {quote(window)}:\n{read}"
         if not self.quiet and s.job_id == "main":
             text += s.flashes.note(s.ax.values(), self.view, time.monotonic())
         if len(displays := getattr(s, "displays", None) or []) > 1:
@@ -2562,7 +2564,7 @@ class ClaudeCLI(LocalVoice):
         checked = step["action"] not in ("when", "wait")
         if self.inflight and not self.inflight.done():
             await asyncio.wait({self.inflight})
-        does = f"ran, and its check {json.dumps(step['check'])} has not passed after" if checked else "has waited"
+        does = f"ran, and its check {quote(step['check'])} has not passed after" if checked else "has waited"
         # Only a "when" that ends its plan can go on after its task: steps after it have to follow at once.
         later = ("" if step["action"] != "when" or len(rest) > 1 else ', and when it can take more than about 10 s longer, as an answer of another '
                  'person or program, a progress far from its end or a slow page can, also "say": one sentence for the user of what '

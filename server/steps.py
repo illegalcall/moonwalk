@@ -1,9 +1,9 @@
 """Rules for the steps of a plan: their fields, checks, times, and which ones belong together."""
 import itertools
-import json
 import math
 
 import short
+from quote import quote
 from results import _inside
 from server import FIELD_ROLES
 
@@ -59,7 +59,7 @@ def drop_empty_contains(c):
 
 def check_check(c):
     """Raise ValueError unless c is a non-null check from protocol.md v2."""
-    bad = ValueError(f"invalid check {json.dumps(c)}")
+    bad = ValueError(f"invalid check {quote(c)}")
     if not isinstance(c, dict):
         raise bad
     if set(c) in ({"contains"}, {"value_of", "contains"}):

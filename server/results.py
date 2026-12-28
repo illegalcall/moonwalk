@@ -4,6 +4,7 @@ import re
 
 from observation import UNCHANGED
 from pictures import View
+from quote import quote
 from server import FIELD_ROLES
 
 BESIDE_PT = 24  # a line of text: what came this close to a text belongs to it
@@ -25,7 +26,7 @@ def describe_result(cmd, res):
     if not res.get("ok"):
         return f'{what}: failed, {res.get("error")}'
     if "focused_value" in res:
-        return f'{what}: ok, focused element value now ends with {json.dumps(res["focused_value"])}'
+        return f'{what}: ok, focused element value now ends with {quote(res["focused_value"])}'
     return f"{what}: ok" + (f', {res["detail"]}' if res.get("detail") else "")
 
 
@@ -112,7 +113,7 @@ def displays_note(displays, screen, view=View()):
         tags = [t for t, on in (("main", d.get("main")), ("viewing", d.get("id") == viewing or
                                                           viewing is None and d.get("active"))) if on]
         frame = view.pixels([d.get("x") or 0, d.get("y") or 0, d.get("width") or 0, d.get("height") or 0])
-        lines.append(f'- {d.get("id")} {json.dumps(str(d.get("name") or ""))} [{",".join(map(str, frame))}]'
+        lines.append(f'- {d.get("id")} {quote(str(d.get("name") or ""))} [{",".join(map(str, frame))}]'
                      + "".join(f" {t}" for t in tags))
     return ("Displays, in the pixels of the screenshot like everything else (outside it x and y are negative or beyond its size):\n"
             + "\n".join(lines) + "\nThe screenshot shows the display marked viewing. To see another display, "
@@ -296,8 +297,8 @@ def describe_plan(plan_id, sent, results, end):
         return (f'{head}; {end.get("id") or "-"} {what}: not run, {GUARD_ABORTS[end["reason"]]}'
                 + (f' ({end["detail"]})' if end.get("detail") else "") + "; later steps did not run")
     if end["type"] == "plan.check_failed":
-        return (f'{head}; {end["id"]} {step["action"] if step else "step"}: check {json.dumps(end.get("check"))} '
-                f'failed, observed {json.dumps(end.get("observed"))}' + (f' ({end["detail"]})' if end.get("detail") else "")
+        return (f'{head}; {end["id"]} {step["action"] if step else "step"}: check {quote(end.get("check"))} '
+                f'failed, observed {quote(end.get("observed"))}' + (f' ({end["detail"]})' if end.get("detail") else "")
                 + f"; later steps did not run{loading}")
     if end["type"] == "plan.stopped":
         said = next((r["detail"] for r in results if r.get("id") == end.get("id") and r.get("detail")), UNCHANGED)
