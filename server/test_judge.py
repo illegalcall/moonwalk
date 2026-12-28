@@ -12,6 +12,7 @@ import pytest
 
 import claude_cli
 import judge
+import local_voice
 import memory
 import server
 import stt
@@ -502,7 +503,7 @@ def test_judge_and_planner_see_both_readings_of_a_short_word(monkeypatch, tmp_pa
 
 @pytest.mark.parametrize("said", ["Open Notes.", "Take a screenshot."])
 def test_doubtful_words_when_idle_go_to_the_planner_alone(monkeypatch, tmp_path, said):
-    monkeypatch.setattr(claude_cli, "FAST_PATH", True)
+    monkeypatch.setattr(local_voice, "FAST_PATH", True)
     s, log = listening(monkeypatch, tmp_path, [NOT], {})
 
     async def scenario():

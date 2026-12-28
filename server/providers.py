@@ -25,6 +25,7 @@ import api
 import claude_cli
 import local
 import models as model_lists
+import pictures
 from home import HOME
 from rpc import child_env
 
@@ -299,7 +300,7 @@ async def fit_pictures(name, model):
     """Screenshots go at the size the Claude model in use reads them."""
     if name == CLAUDE:
         await LISTS.get(name, model)
-    claude_cli.small_pictures = name == CLAUDE and await LISTS.shrinks(model)
+    pictures.small_pictures = name == CLAUDE and await LISTS.shrinks(model)
 
 
 def refusal(name, model, kept):

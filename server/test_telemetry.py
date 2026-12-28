@@ -11,6 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 import claude_cli
 import codex_cli
+import local_voice
 import server
 import telemetry
 from test_claude_cli import FakeChannel, MAIL
@@ -497,7 +498,7 @@ def test_e2e_capture_fastpath_directed_and_stt_transcripts(monkeypatch, tmp_path
     s.allowed_apps, s.frontmost_app, s.ax_app = ["Calculator", "TextEdit", "Mail"], "Calculator", "Calculator"
     s.on_message(json.dumps({"type": "ax.snapshot", "app": "Calculator", "window": "Calculator", "elements": [
         {"id": "e1", "role": "AXButton", "name": "Swap", "frame": [0, 0, 9, 9], "enabled": True}]}))
-    monkeypatch.setattr(claude_cli, "CALC_WAIT_S", 0.05)
+    monkeypatch.setattr(local_voice, "CALC_WAIT_S", 0.05)
     monkeypatch.setattr(server, "DIRECTED", True)
 
     class FakeSTT:

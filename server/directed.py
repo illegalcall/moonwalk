@@ -235,7 +235,7 @@ async def run(s, text):
         s.emit_status("acting", label)
         res = await s.run_command(cmd, s.frame, asked=asked, via="directed")
         if step_idx < len(s.active_steps):
-            from claude_cli import mark
+            from results import mark
             mark(s.active_steps[step_idx], res)
             step_idx += 1
         return res

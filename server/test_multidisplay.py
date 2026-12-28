@@ -7,6 +7,7 @@ import pytest
 
 import claude_cli
 import directed
+import results
 import server
 import stt
 import voice
@@ -140,7 +141,7 @@ def test_move_window_and_window_on_display_are_accepted():
             claude_cli.check_check(bad)
     assert server.step_label({"action": "move_window", "app": "Google Chrome", "display": "laptop"}) == \
         "Move Google Chrome to laptop screen"
-    assert claude_cli.check_goal({"window_on_display": {"app": "Google Chrome", "display": "laptop"}}) == \
+    assert results.check_goal({"window_on_display": {"app": "Google Chrome", "display": "laptop"}}) == \
         "Google Chrome on laptop"
 
 

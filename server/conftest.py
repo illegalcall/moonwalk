@@ -35,9 +35,9 @@ def no_user_telemetry(monkeypatch):
 @pytest.fixture(autouse=True)
 def no_user_choices(monkeypatch, tmp_path):
     """Tests never read or write the user's own provider, models and lists of models."""
-    import claude_cli
+    import pictures
     monkeypatch.setenv("MOONWALK_PROVIDERS_FILE", str(tmp_path / "conf" / "providers.json"))
-    monkeypatch.setattr(claude_cli, "small_pictures", False)
+    monkeypatch.setattr(pictures, "small_pictures", False)
 
 
 @pytest.fixture(autouse=True)

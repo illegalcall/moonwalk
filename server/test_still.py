@@ -11,6 +11,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 import claude_cli
+import pictures
 import server
 from claude_cli import encode_frame
 from parallel import JobView
@@ -129,7 +130,7 @@ def test_the_turn_shows_the_still():
 
 @pytest.mark.parametrize("size", [(2560, 1440), (3024, 1964), (5120, 2880), (1440, 2560), (1280, 720), (2576, 2576)])
 def test_pictures_stay_within_what_claude_sees_unscaled(size):
-    w, h = claude_cli.fit(*size, claude_cli.LONG_EDGE)
+    w, h = pictures.fit(*size, claude_cli.LONG_EDGE)
     assert max(w, h) <= 2576 and -(-w // 28) * -(-h // 28) <= 4784
     assert abs(w / h - size[0] / size[1]) < 0.003
     if size in ((2560, 1440), (1280, 720)):

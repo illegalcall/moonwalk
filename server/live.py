@@ -3,6 +3,8 @@ import json
 import re
 from pathlib import Path
 
+from safety import RISKY_TEXT, needs_review
+
 LOOP = Path(__file__).with_name("loop.html").read_text()
 MAX_PAGE = 100_000
 OWN = ("wish", "loop", "page")  # of a live step, only for the server: the client gets them as part of "html"
@@ -104,8 +106,6 @@ def loop(obj):
 def placed(order, view, elements, picture):
     """The order with elements as places and the picture of the thing. Raises ValueError, also when it would press what
     sends, deletes or pays."""
-    from server import RISKY_TEXT, needs_review
-
     def check(x, y):
         x, y = view.x + x * view.sx, view.y + y * view.sy
         under = [e for e in elements.values() if len(f := e.get("frame") or []) == 4 and 0 <= x - f[0] <= f[2] and 0 <= y - f[1] <= f[3]]

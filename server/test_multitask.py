@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import claude_cli
+import local_voice
 import server
 import stt
 import voice
@@ -465,7 +466,7 @@ def test_agent_status_on_directed_and_fast_path(monkeypatch, tmp_path):
     fp_dir.mkdir()
     s2, log2 = paced_session(monkeypatch, fp_dir, ['{"done":true,"message":"after fastpath"}'])
     s2.allowed_apps, s2.frontmost_app = ["Calculator", "TextEdit"], "Finder"
-    monkeypatch.setattr(claude_cli, "CALC_WAIT_S", 0.05)
+    monkeypatch.setattr(local_voice, "CALC_WAIT_S", 0.05)
 
     async def run_fast():
         s2.model.start()
@@ -582,7 +583,7 @@ def test_fastpath_calc_wait_not_aborted_by_followup_partial_and_final(monkeypatc
     s.allowed_apps, s.frontmost_app, s.ax_app = ["Calculator", "TextEdit"], "Calculator", "Calculator"
     s.on_message(json.dumps({"type": "ax.snapshot", "app": "Calculator", "window": "Calculator", "elements": [
         {"id": "e1", "role": "AXButton", "name": "Swap", "frame": [0, 0, 9, 9], "enabled": True}]}))
-    monkeypatch.setattr(claude_cli, "CALC_WAIT_S", 0.25)
+    monkeypatch.setattr(local_voice, "CALC_WAIT_S", 0.25)
 
     async def scenario():
         s.model.start()

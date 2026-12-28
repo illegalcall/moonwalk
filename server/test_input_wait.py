@@ -2,7 +2,7 @@ import asyncio
 import json
 
 import pytest
-import server
+import execution
 from test_claude_cli import MAIL, make_session
 
 
@@ -12,7 +12,7 @@ def test_input_wait_suspends_result_timeout(monkeypatch, plan):
 
 
 async def input_wait_scenario(monkeypatch, plan):
-    monkeypatch.setattr(server, "RESULT_TIMEOUT_S", 0.04)
+    monkeypatch.setattr(execution, "RESULT_TIMEOUT_S", 0.04)
     s = make_session(MAIL)
     messages = []
     s.send = messages.append
@@ -40,7 +40,7 @@ def test_unrelated_wait_does_not_suspend_timeout(monkeypatch):
 
 
 async def unrelated_wait_scenario(monkeypatch):
-    monkeypatch.setattr(server, "RESULT_TIMEOUT_S", 0.02)
+    monkeypatch.setattr(execution, "RESULT_TIMEOUT_S", 0.02)
     s = make_session(MAIL)
     s.send = lambda msg: None
     task = asyncio.create_task(s._send_command({"id": "c1", "action": "click", "target": "e1"}, None, True))

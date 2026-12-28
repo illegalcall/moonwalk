@@ -6,11 +6,15 @@ import sys
 
 import os
 import re
+import time
 import types
 
 import pytest
 
 import claude_cli
+import execution
+import local_voice
+import observation
 import server
 from claude_cli import parse_plan
 from test_claude_cli import FAKE_CLI, INBOX, MAIL, FakeChannel, make_session, run
@@ -236,6 +240,35 @@ def test_plan_passes(monkeypatch, tmp_path):
     assert (t["mode"], t["planner_calls"], t["plans"], t["check_failures"], t["commands"]) == ("plan", 2, [3], 0, 0)
 
 
+def test_the_task_lines_have_the_form_the_benchmarks_read(monkeypatch, tmp_path, capsys):
+    s = plan_session(monkeypatch, tmp_path, [{"plan": [{"action": "click", "target": "e1"}]}, {"done": True, "message": "ok"}])
+    log_ttfc, printed = s.model.log_ttfc, []
+
+    def slow(marks):  # the log's reader is behind
+        printed.append(time.monotonic())
+        log_ttfc(marks)
+        time.sleep(0.3)
+    s.model.log_ttfc = slow
+    asyncio.run(run(s, "click To"))
+    t, out = s.model.task_log[0], capsys.readouterr().out
+    assert t["wall_ms"] <= (printed[0] - s.model.marks["start"]) * 1000 + 1 and out.index(" ttfc stages ms:") < out.index(" task: mode=plan")
+    assert (f"claude-cli task: mode=plan planner_calls=2 plans=1 steps_per_plan=1 check_failures=0 single_commands=0 noops=0 "
+            f"first_command={t['first_command_ms']} ms actions=1 per_action={t['wall_ms']} ms corrections=0 deferred=0 "
+            f"wall={t['wall_ms']} ms\n") in out
+    assert re.search(r"claude-cli ttfc stages ms: received=0 start=\+\d+ request=\+\d+ token=\+\d+ json=\+\d+ sent=\+\d+ answered=\+\d+\n", out)
+    assert s.active_ttfc_ms == t["first_command_ms"] >= 0 and t["actions"] == 1 and t["per_action_ms"] == t["wall_ms"]
+
+    monkeypatch.setattr(server.time, "monotonic", lambda: 11.0)
+    for s.local_actions, s.dispatched, first, each in ((2, [9.0, 10.25, 10.5], 250, 500), (0, [9.0], None, None)):
+        s.handled("draw", "Drew it", 10.0, mode="annotate")
+        assert (f"claude-cli task: mode=annotate planner_calls=0 plans=0 steps_per_plan=- check_failures=0 single_commands={s.local_actions} "
+                f"noops=0 first_command={first} ms actions={s.local_actions} per_action={each} ms corrections=0 deferred=0 "
+                "wall=1000 ms\n") in capsys.readouterr().out
+    s.model.marks = {"received": 1.0, "start": 1.25, "token": 2.0, "sent": None}
+    s.model.log_ttfc(s.model.marks)
+    assert "ms: received=0 start=+250 request=- token=+750 json=- sent=- answered=-\n" in capsys.readouterr().out
+
+
 def test_planner_hears_when_a_page_is_still_loading():
     steps = [{"id": "c1", "action": "open_url", "url": "https://example.com"}]
     done = {"type": "plan.completed"}
@@ -284,7 +317,7 @@ def test_fast_path(monkeypatch, tmp_path):
     the numbers wait for the final transcript, which already has the correction. Anything else goes to the planner."""
     s = plan_session(monkeypatch, tmp_path, [{"done": True, "message": "planner"}])
     s.allowed_apps, s.frontmost_app = ["Calculator", "TextEdit"], "Finder"
-    monkeypatch.setattr(claude_cli, "CALC_WAIT_S", 0.1)
+    monkeypatch.setattr(local_voice, "CALC_WAIT_S", 0.1)
     calc = {"type": "ax.snapshot", "app": "Calculator", "window": "Calculator", "elements": [
         {"id": "e1", "role": "AXButton", "name": "Swap", "frame": [0, 0, 9, 9], "enabled": True}]}
 
@@ -514,7 +547,7 @@ def test_guard_nack_ends_plan(monkeypatch, tmp_path):
 
 
 def test_silent_client_cancels(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "RESULT_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(execution, "RESULT_TIMEOUT_S", 0.05)
     s = plan_session(monkeypatch, tmp_path, [{"plan": [{"action": "wait", "ms": 1, "check": None, "timeout_ms": 1}]},
                                              {"done": True, "message": "gave up"}], silent=True)
     asyncio.run(run(s, "wait"))
@@ -1058,14 +1091,14 @@ def test_a_passed_check_ends_the_task_only_when_nothing_unknown_came_with_it(bef
     assert claude_cli.shows_result({"action": "click", "check": check}, by_id(before), by_id(after), typed) is ends
 
 
-@pytest.mark.parametrize("seen, done", [({}, True), ({"changed": False, "detail": claude_cli.UNCHANGED}, False)])
+@pytest.mark.parametrize("seen, done", [({}, True), ({"changed": False, "detail": observation.UNCHANGED}, False)])
 def test_a_last_click_without_a_check_counts_as_done_unless_the_client_saw_no_change(monkeypatch, tmp_path, seen, done):
     s = plan_session(monkeypatch, tmp_path, [{"plan": [{"action": "click", "target": "e1"}]}, {"done": True, "message": "ok"}])
     hear = s.on_message
     s.on_message = lambda raw: hear(json.dumps({**(m := json.loads(raw)), **(seen if m["type"] == "plan.step_result" else {})}))
     asyncio.run(run(s, "play it"))
     told = turns(tmp_path)[1][1]
-    assert ("it was done, so do not do it again" in told) is done and (claude_cli.UNCHANGED in told.split("Elements")[0]) is not done
+    assert ("it was done, so do not do it again" in told) is done and (observation.UNCHANGED in told.split("Elements")[0]) is not done
 
 
 NOT_SENT, SEND = "Not sent. Please press Send again.", {"role": "AXButton", "name": "Send"}

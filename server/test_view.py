@@ -8,6 +8,7 @@ import numpy as np
 
 import claude_cli
 from claude_cli import PLAN_PROMPT, View, parse_plan
+from pictures import SMALL_PICTURE
 from server import Frame
 from test_claude_cli import make_session
 from test_still import MONITOR, decoded
@@ -110,11 +111,11 @@ def test_a_screen_with_fine_detail_no_element_names_gets_a_larger_picture(monkey
     assert width(fine, [*BUTTONS, {**BUTTONS[0], "id": "m", "role": "AXMenuBarItem", "name": "Notes"}], 6) == 2560
     s.ax, s.ax_version = {e["id"]: e for e in BUTTONS}, 7
     assert complete in s.model.turn("open notes", "none", fine)[0]["text"]
-    monkeypatch.setattr(claude_cli, "small_pictures", True)  # a model that reads less
+    monkeypatch.setattr("pictures.small_pictures", True)  # a model that reads less
     s.model._frame_cache.clear()
     content = s.model.turn("open notes", "none", fine)
     w = pictures(content)[0].shape[1]
-    assert w <= claude_cli.SMALL_PICTURE and abs(s.model.view.sx * w - 2560) < 1 and complete not in content[0]["text"]
+    assert w <= SMALL_PICTURE and abs(s.model.view.sx * w - 2560) < 1 and complete not in content[0]["text"]
 
 
 def test_sharp_pieces_come_once_and_have_their_own_pixels():

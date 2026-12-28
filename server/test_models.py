@@ -10,6 +10,7 @@ from aiohttp.test_utils import TestClient, TestServer
 import claude_cli
 import codex_cli
 import models
+import pictures
 import providers
 import server
 import test_codex_cli
@@ -127,13 +128,13 @@ def test_a_model_that_shrinks_pictures_gets_smaller_ones(tmp_path):
     async def scenario():
         for model, small in (("opus", False), ("claude-opus-4-6", True), ("claude-opus-4-6", True)):
             await providers.fit_pictures("claude-cli", model)
-            assert claude_cli.small_pictures is small
-        assert claude_cli.fit(3024, 1964, 2576)[0] <= 1568
-        w, h = claude_cli.fit(3024, 1964, 2576)
+            assert pictures.small_pictures is small
+        assert pictures.fit(3024, 1964, 2576)[0] <= 1568
+        w, h = pictures.fit(3024, 1964, 2576)
         assert -(-w // 28) * -(-h // 28) <= 1568
         assert len(log(tmp_path)[0]) == 3  # the list, and each model measured once
         await providers.fit_pictures("codex-cli", "x")
-        assert claude_cli.fit(3024, 1964, 2576)[0] > 2000
+        assert pictures.fit(3024, 1964, 2576)[0] > 2000
     asyncio.run(scenario())
 
 

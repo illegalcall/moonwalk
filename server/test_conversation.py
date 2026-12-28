@@ -14,6 +14,7 @@ import pytest
 
 import claude_cli
 import judge
+import local_voice
 import memory
 import server
 from server import Frame
@@ -702,7 +703,7 @@ def test_speech_long_after_a_question_is_checked_with_the_question_named(monkeyp
     where = {"done": True, "outcome": "observed", "message": "Which browser?", "choices": ["Open Safari", "No"]}
     no = {"done": True, "message": "not an instruction"}
     replies(monkeypatch, where, no, no, no, DONE, where, DONE)
-    monkeypatch.setattr(claude_cli, "FAST_PATH", True)
+    monkeypatch.setattr(local_voice, "FAST_PATH", True)
 
     async def scenario():
         s = session()

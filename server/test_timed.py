@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+import execution
 import server
 from claude_cli import parse_plan, parse_step, spread
 from test_claude_cli import MAIL
@@ -254,7 +255,7 @@ def test_a_hold_that_cannot_work_is_refused(bad):
 
 
 def test_the_server_waits_for_the_end_of_a_hold(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "RESULT_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(execution, "RESULT_TIMEOUT_S", 0.05)
     took = []
     for hold in ({}, {"hold_ms": 600}):
         s = plan_session(monkeypatch, tmp_path, [], silent=True)

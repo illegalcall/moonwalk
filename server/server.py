@@ -31,17 +31,18 @@ import voice
 import voice_id
 import voice_models
 import directed
+from execution import Execution
 from flashes import Flashes
 from home import HOME
 import memory
 import names
 import parallel
+from safety import Approvals, needs_review, review_rule
 import stt_correct
 import telemetry
 
 SAFETY_HOLD_S = float(os.environ.get("MOONWALK_SAFETY_HOLD_S", "3"))
 SAFETY_ALLOW = os.environ.get("MOONWALK_SAFETY_DEFAULT", "allow") == "allow"
-RESULT_TIMEOUT_S = 10
 STT = os.environ.get("MOONWALK_STT") == "1"  # the voice model is a 386 MB download, so speech-to-text is opt-in
 # Lets a second peer join a session as its speech source (inject_speech.py), for voice tests without a real microphone.
 TEST_JOIN = os.environ.get("MOONWALK_TEST_JOIN") == "1"
@@ -66,7 +67,6 @@ MIC_WORDS = {"yo", "io", "uh", "um", "hmm", "hm", "ah", "oh", "hey", "hello", "h
              "check"}
 MIC_NUMBERS = {"one", "two", "three", "1", "2", "3", "123"}
 LISTENING = "Listening. Tell me what you would like done."
-APPROVALS_PATH = str(HOME / "approvals.json")
 NO_HANDS = ("live", "when", "wait", "watch", "read_text", "screenshot")  # the client runs them without the mouse or keyboard
 LOCAL_ACTIONS = ("annotate", "clear_overlay", "create_artifact", "open_artifact", "say")  # run by the server, never sent to the client
 # A screenshot and nothing else ("take a screenshot", "screenshot this window"); "... and send it to X" goes to the planner.
@@ -96,43 +96,6 @@ TELLING = {"agent.message", "agent.message.partial", "error", "transcript.final"
            "computer.safety.started", "artifact.created", "chat.open"}
 OTHER_S = 1.2  # the wave stays grey this long after words of another voice, until its bars have left it
 PILLS_FRESH_S = 8  # quick pills younger than this are still on screen unless something replaced them
-
-RISKY_WORDS = ("send", "submit", "delete", "remove", "purchase", "buy", "pay", "checkout")
-RISKY_TEXT = re.compile(rf"\b({'|'.join(RISKY_WORDS)})\b", re.I)
-
-
-# URL schemes that only show something. Others can call, message or run something, so they wait for the approval.
-SHOW_SCHEMES = ("http", "https", "file", "maps", "x-apple.systempreferences")
-
-
-def needs_review(cmd, elements=None):
-    """`elements` maps AX ids to elements, for commands that carry a target."""
-    target = cmd.get("target")
-    if cmd["action"] == "click" and isinstance(target, dict):
-        # The client matches part of a name (protocol.md v1), so check every known element the target can reach,
-        # and a fragment such as "sen" that can reach an element not seen yet.
-        name, role = str(target.get("name") or "").lower(), str(target.get("role") or "").lower()
-        names = [name] + [str(e.get("name") or "") for e in (elements or {}).values()
-                          if (not role or str(e.get("role") or "").lower() == role)
-                          and name in str(e.get("name") or "").lower()]
-        return any(RISKY_TEXT.search(n) for n in names) or (len(name) >= 3 and any(name in w for w in RISKY_WORDS))
-    if cmd["action"] == "click" and target is not None:
-        return bool(RISKY_TEXT.search(str((elements or {}).get(target, {}).get("name", ""))))
-    if cmd["action"] == "type":
-        return bool(RISKY_TEXT.search(cmd.get("text", "")))
-    if cmd["action"] == "key":
-        keys = {k.lower() for k in cmd.get("keys", [])}
-        # Same aliases the client accepts.
-        cmd_keys = keys & {"cmd", "command"}
-        # cmd+s, cmd+w, cmd+q save, close and quit.
-        return (bool(cmd_keys or keys & {"ctrl", "control"})
-                and bool(keys & {"return", "enter", "delete", "backspace", "forwarddelete"})
-                or bool(cmd_keys and keys & {"s", "w", "q"}))
-    if cmd["action"] == "shortcut":
-        return cmd.get("name") in ("save", "close_tab")
-    if cmd["action"] == "open_url":
-        return urlsplit(str(cmd.get("url", ""))).scheme.lower() not in SHOW_SCHEMES
-    return False
 
 
 def aside(item):
@@ -166,74 +129,6 @@ def is_mic_check(text):
     if len(core) < len(words) and not {"test", "testing", "mic"} & set(words):
         return False
     return bool(core) and all(w in MIC_WORDS for w in core)
-
-
-def review_rule(cmd, elements=None):
-    """The kind of held action "always allow" approves, such as "shortcut:close_tab", "key:cmd+w", "click:send",
-    "type:delete" or "drop:files", or None when the action is not one needs_review holds."""
-    a = cmd.get("action")
-    if a == "open_url":
-        scheme = urlsplit(str(cmd.get("url", ""))).scheme.lower()
-        return None if scheme in SHOW_SCHEMES else f"open:{scheme}"
-    if a == "shortcut":
-        return f"shortcut:{cmd.get('name')}"
-    if a == "key":
-        alias = {"command": "cmd", "control": "ctrl", "option": "alt", "opt": "alt"}
-        keys = [alias.get(k.lower(), k.lower()) for k in cmd.get("keys", [])]
-        order = ["cmd", "ctrl", "alt", "shift"]
-        keys = sorted(keys, key=lambda k: order.index(k) if k in order else len(order))
-        return "key:" + "+".join(keys)
-    if a == "drag" and cmd.get("files"):
-        return "drop:files"
-    if a == "type":
-        m = RISKY_TEXT.search(cmd.get("text", ""))
-        return f"type:{m[1].lower()}" if m else None
-    if a == "click":
-        t = cmd.get("target")
-        name = t.get("name") if isinstance(t, dict) else (elements or {}).get(t, {}).get("name") if t else None
-        m = RISKY_TEXT.search(str(name or ""))
-        return f"click:{m[1].lower()}" if m else None
-    return None
-
-
-class Approvals:
-    """Held actions the user chose to always allow, in MOONWALK_APPROVALS (0600). `rules` maps a review_rule() string
-    to {"rule", "label", "app", "created_at"}. A file that cannot be read or written leaves the rules for this run only."""
-
-    def __init__(self, path=None):
-        self.path = path or os.environ.get("MOONWALK_APPROVALS") or APPROVALS_PATH
-        self.rules = {}
-        try:
-            with open(self.path) as f:
-                saved = json.load(f).get("rules", [])
-        except (OSError, ValueError, AttributeError):
-            saved = []
-        for r in saved if isinstance(saved, list) else []:
-            item = {"rule": r} if isinstance(r, str) else r  # rule strings are the first file format
-            if isinstance(item, dict) and isinstance(item.get("rule"), str):
-                self.rules[item["rule"]] = {"rule": item["rule"], "label": str(item.get("label") or item["rule"]),
-                                            "app": item.get("app") or None, "created_at": item.get("created_at") or 0.0}
-
-    def items(self):
-        return sorted(self.rules.values(), key=lambda r: (r["created_at"], r["rule"]))
-
-    def _save(self):
-        try:
-            os.makedirs(os.path.dirname(self.path) or ".", mode=0o700, exist_ok=True)
-            tmp = self.path + ".tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f:
-                json.dump({"rules": self.items()}, f, indent=1)
-            os.replace(tmp, self.path)
-        except OSError as e:
-            print(f"warning: could not save approvals to {self.path}: {e}", flush=True)
-
-    def add(self, rule, label="", app=None):
-        """Saves rule with how the held action was described ("Close tab") and the app it was in."""
-        if rule and rule not in self.rules:
-            self.rules[rule] = {"rule": rule, "label": label[:1].upper() + label[1:] if label else rule,
-                                "app": app or None, "created_at": time.time()}
-            self._save()
 
 
 def summary(cmd, elements=None):
@@ -381,6 +276,23 @@ def activity(cmd, elements=None):
     return {"kind": kind, "text": text}
 
 
+def first_since(times, t0):
+    return next((t for t in times if t >= t0), None)
+
+
+def report_task(name, t, t0, end, first):
+    """Adds the times of a task from t0 to `end` to its counts `t`, and prints both in the form bench/suite.sh reads."""
+    t["wall_ms"] = round((end - t0) * 1000)
+    t["first_command_ms"] = None if first is None else round((first - t0) * 1000)
+    t["actions"] = t["commands"] + sum(t["plans"])
+    t["per_action_ms"] = round(t["wall_ms"] / t["actions"]) if t["actions"] else None
+    print(f"{name} task: mode={t['mode']} planner_calls={t['planner_calls']} plans={len(t['plans'])} "
+          f"steps_per_plan={','.join(map(str, t['plans'])) or '-'} check_failures={t['check_failures']} "
+          f"single_commands={t['commands']} noops={t['noops']} first_command={t['first_command_ms']} ms "
+          f"actions={t['actions']} per_action={t['per_action_ms']} ms corrections={t['corrections']} "
+          f"deferred={t['deferred']} wall={t['wall_ms']} ms", flush=True)
+
+
 def percentiles(values):
     """Return (p50, p95) in the units given."""
     q = statistics.quantiles(values, n=100, method="inclusive") if len(values) > 1 else values * 99
@@ -404,7 +316,7 @@ LASTING = re.compile(r"\b(always|never|prefer|remember|usually|from now on|note|
 CORRECTS = re.compile(LASTING.pattern + r"|\b(no|nope|not|wrong|incorrect|false|untrue|actually|instead|anymore|forget)\b|n['’]t\b", re.I)
 
 
-class Session:
+class Session(Execution):
     named = {}  # name -> last shape of a named drawing; shared, as drawings stay on screen over a reconnect
 
     def __init__(self, pc, model_cls, picker=None, telemetry_store=None, artifact_store=None, approvals=None,
@@ -2524,7 +2436,7 @@ class Session:
                 "interrupted" if self.takeover.is_set() or str(r.get("text")).startswith("stopped") else "done")
 
     def handled(self, text, said, t0, mode="directed"):
-        """Reports an instruction that needed no planner, in the form bench/suite.sh reads."""
+        """Reports an instruction that needed no planner."""
         self.active_mode = mode
         phase = "takeover" if self.takeover.is_set() or said.startswith("stopped: user takeover") else "done"
         self.emit_status(phase, said)
@@ -2533,11 +2445,8 @@ class Session:
             hook(text, said)
         if phase == "done":
             self.record_task_summary(text, said, local=True)
-        first = next((d for d in self.dispatched if d >= t0), None)
-        wall, n = round((time.monotonic() - t0) * 1000), self.local_actions
-        print(f"claude-cli task: mode={mode} planner_calls=0 plans=0 steps_per_plan=- check_failures=0 single_commands={n} noops=0 "
-              f"first_command={first and round((first - t0) * 1000)} ms actions={n} per_action={round(wall / n) if n else None} ms "
-              f"corrections=0 deferred=0 wall={wall} ms", flush=True)
+        report_task("claude-cli", {"mode": mode, "planner_calls": 0, "plans": [], "check_failures": 0, "commands": self.local_actions,
+                                   "noops": 0, "corrections": 0, "deferred": 0}, t0, time.monotonic(), first_since(self.dispatched, t0))
 
     def show_pills(self):
         """Sends pills for the main regions on screen, from AX alone, unless the last ones are still showing."""
@@ -2904,7 +2813,8 @@ class Session:
             self.retract()
             self.record_transcript_event(text=text, kind="final", dbfs=dbfs, decode_ms=decode_ms, emit=False, who=who)
             return
-        may_stop = voice.command(text) or self.judges(text) and (self.early or voice.may_mean_stop(text))
+        command, judges = voice.command(text), self.judges(text)
+        may_stop = command or judges and (self.early or voice.may_mean_stop(text))
         if who and who.other and not may_stop and not self.clicked:
             self.record_transcript_event(text=text, kind="other_voice", dbfs=dbfs, decode_ms=decode_ms, who=who)
             self.ignore_voice()
@@ -2920,8 +2830,7 @@ class Session:
         doubtful = doubtful and not sure
         early, self.early = self.early, None
         ahead, self.ahead = self.ahead, None
-        command = voice.command(text)
-        if self.judges(text) and not self.certain_answer(text, sure) and (doubtful or command != "stop_task") and not (sure and command):
+        if judges and not self.certain_answer(text, sure) and (doubtful or command != "stop_task") and not (sure and command):
             self.clicked = False
             self.judge_with(self.judge_heard(text, sure, dbfs, decode_ms, early, doubtful, who, check, until, ahead))
             return
@@ -2949,13 +2858,12 @@ class Session:
             tr_id = self.record_transcript_event(text=text, kind="final", dbfs=dbfs, decode_ms=decode_ms, who=who)
             self.instruct(pivoted, source="voice", replace=True, transcript_id=tr_id)
             return
-        if self.is_busy():
-            if voice.is_status_check(text):
-                self.record_transcript_event(text=text, kind="status_check", dbfs=dbfs, decode_ms=decode_ms, who=who,
-                                             request_id=self.active_request_id)
-                self.emit_status()
-                self.say_mid_task(self.status_summary())
-                return
+        if self.is_busy() and voice.is_status_check(text):
+            self.record_transcript_event(text=text, kind="status_check", dbfs=dbfs, decode_ms=decode_ms, who=who,
+                                         request_id=self.active_request_id)
+            self.emit_status()
+            self.say_mid_task(self.status_summary())
+            return
         tr_id = self.record_transcript_event(text=text, kind="final", dbfs=dbfs, decode_ms=decode_ms, who=who)
         self.pending_transcript_id = tr_id
         if not sure:
@@ -2982,30 +2890,9 @@ class Session:
         else:
             self.instruct(text, source="voice", transcript_id=tr_id)
 
-    async def run_command(self, cmd, frame, asked=False, via=None):
-        """Check policy, send one command, return the client's result or nack message.
-
-        `frame` is the Frame the model acted on, used for the latency log. `asked`: the user named this very action,
-        so it is not held for review.
-        """
-        if self.takeover.is_set():
-            return {"type": "computer.input.nack", "id": None, "reason": "user_takeover"}
-        if cmd["action"] == "read_text":
-            self.model.text_requested = True
-            self.model._ax_cache = None
-            self.ax_version += 1
-        self.next_id += 1
-        self.hide_typed([cmd])
-        cmd = {"id": f"c{self.next_id}", **cmd}
-        if cmd["action"] in LOCAL_ACTIONS:
-            return self.run_local(cmd, via)
-        async with self.hands_lock:  # one task's input at a time, in its own app
-            await self.settled()
-            if self.takeover.is_set():
-                return {"type": "computer.input.nack", "id": cmd["id"], "reason": "user_takeover"}
-            self.uses_hands([cmd])
-            await self.raise_home()
-            return await self._send_command(cmd, frame, asked, via)
+    def runs_here(self, step):
+        """Whether the server runs a step itself."""
+        return step["action"] in LOCAL_ACTIONS
 
     def uses_hands(self, steps):
         """Another request than the one of the page or loop that clicks is about to act: that has to stop first."""
@@ -3027,164 +2914,44 @@ class Session:
         wait.pop("page", None)
         self.live_task = {"wait": wait, "request": self.active_request_id}
 
-    async def raise_home(self):
-        """With the hands lock held: brings this task's app back to the front when another task sent input last."""
-        home = self.home_app
-        if home and self.last_hands not in (None, self.job_id) and (self.ax_app or self.frontmost_app or "").lower() != home.lower():
-            self.next_id += 1
-            await self._send_command({"id": f"c{self.next_id}", "action": "open_app", "app": home}, None, True, "restore")
-            for _ in range(30):  # the client reports the new front app in a state_snapshot
-                if (self.ax_app or self.frontmost_app or "").lower() == home.lower():
-                    break
-                await asyncio.sleep(0.05)
-        self.last_hands = self.job_id
-
-    async def _send_command(self, cmd, frame, asked=False, via=None):
-        """run_command after its local actions, with the hands lock held."""
-        t0 = time.monotonic()
-        elements = dict(self.ax)
-        act_app = cmd.get("app") or self.ax_app or self.frontmost_app or ""
-        held = not asked and self.needs_review(cmd)
-        if held:
-            self.held += 1
-            decision = self.decisions[cmd["id"]] = asyncio.get_running_loop().create_future()
-            self.asked_at = time.monotonic()
-            what = summary(cmd, elements)
-            self.emit_status("held", f"Waiting for approval: {what}")
-            self.send({"type": "computer.safety.started", "id": cmd["id"], "what": what})
-            stop = asyncio.ensure_future(self.takeover.wait())
-            reason = "replaced"  # when a new instruction cancels this task during the hold
-            try:
-                done, _ = await asyncio.wait({decision, stop}, timeout=SAFETY_HOLD_S, return_when=asyncio.FIRST_COMPLETED)
-                if stop in done:
-                    reason = "user_takeover"
-                elif decision in done:
-                    reason = None if decision.result() else "user"
-                    if decision.result() == "always":
-                        self.approvals.add(review_rule(cmd, elements), what, act_app)
-                else:
-                    reason = None if SAFETY_ALLOW else "policy"
-            finally:
-                stop.cancel()
-                self.decisions.pop(cmd["id"], None)
-                if reason:
-                    self.record_action_event(
-                        cmd, outcome="held_denied", error=reason,
-                        duration_ms=round((time.monotonic() - t0) * 1000),
-                        via=via, elements=elements, app=act_app,
-                    )
-                    self.send({"type": "computer.safety.finished", "id": cmd["id"], "allowed": False, "reason": reason})
-            if reason:
-                return {"type": "computer.input.nack", "id": cmd["id"], "reason": "safety"}
-            self.send({"type": "computer.safety.finished", "id": cmd["id"], "allowed": True})
-            self.emit_status("acting", f"Approved: {what}")
-        fut = asyncio.get_running_loop().create_future()
-        self.pending[cmd["id"]] = fut
-        self.activity_sent = self.activity
-        self.runs(cmd)
-        self.send({"type": "computer.commands", "commands": [cmd], **self.planned_on(via)})
-        self.dispatched.append(time.monotonic())
-        self.vlog("command", json.dumps(cmd))
-        if frame and not held:
-            self.latencies.append((time.monotonic() - frame.arrived) * 1000)
+    async def approved(self, cmd, elements, act_app, via, t0):
+        """Waits for the user's word on a held command, sent for at `t0`, and returns whether it may go out."""
+        self.held += 1
+        decision = self.decisions[cmd["id"]] = asyncio.get_running_loop().create_future()
+        self.asked_at = time.monotonic()
+        what = summary(cmd, elements)
+        self.emit_status("held", f"Waiting for approval: {what}")
+        self.send({"type": "computer.safety.started", "id": cmd["id"], "what": what})
+        stop = asyncio.ensure_future(self.takeover.wait())
+        reason = "replaced"  # when a new instruction cancels this task during the hold
         try:
-            res = await self.input_result(fut, {cmd["id"]}, RESULT_TIMEOUT_S + cmd.get("hold_ms", 0) / 1000)
-        except TimeoutError:
-            self.pending.pop(cmd["id"], None)
-            res = {"type": "computer.command.results", "id": cmd["id"], "ok": False, "error": "timeout"}
-        dur_ms = round((time.monotonic() - t0) * 1000)
-        if res.get("ok"):
-            outcome, err = ("held_allowed" if held else "ok"), ""
-        elif res.get("reason") == "user_takeover":
-            outcome, err = "takeover", "user_takeover"
-        elif res.get("error") == "timeout":
-            outcome, err = "timeout", "timeout"
-        elif res.get("type") == "computer.input.nack":
-            detail = res.get("detail")
-            outcome = "refused"
-            err = f"{res.get('reason') or 'nack'}: {detail}" if detail else str(res.get("reason") or "nack")
-        else:
-            outcome, err = "failed", str(res.get("error") or res.get("reason") or "failed")
-        self.record_action_event(
-            cmd, outcome=outcome, error=err, duration_ms=dur_ms, settle_ms=res.get("settle_ms"),
-            via=via, elements=elements, app=act_app, delivery=res.get("delivery"),
-        )
-        return res
-
-    def planned_on(self, via):
-        """The picture the planner wrote a step on: the client refuses the step when the screen was gone since."""
-        return {"still": self.still_id} if via == "plan" and self.still_id else {}
-
-    async def input_result(self, awaitable, ids, timeout):
-        result = asyncio.ensure_future(awaitable)
-        remaining = timeout
-        try:
-            while True:
-                paused = bool(ids & self.input_waiting)
-                changed = asyncio.create_task(self.input_changed.wait())
-                started = time.monotonic()
-                try:
-                    done, _ = await asyncio.wait(
-                        {result, changed}, timeout=None if paused else max(0, remaining),
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                finally:
-                    changed.cancel()
-                if result in done:
-                    return result.result()
-                if not paused:
-                    remaining -= time.monotonic() - started
-                if not done:
-                    raise TimeoutError
+            done, _ = await asyncio.wait({decision, stop}, timeout=SAFETY_HOLD_S, return_when=asyncio.FIRST_COMPLETED)
+            if stop in done:
+                reason = "user_takeover"
+            elif decision in done:
+                reason = None if decision.result() else "user"
+                if decision.result() == "always":
+                    self.approvals.add(review_rule(cmd, elements), what, act_app)
+            else:
+                reason = None if SAFETY_ALLOW else "policy"
         finally:
-            if not result.done():
-                result.cancel()
-            self.input_waiting.difference_update(ids)
+            stop.cancel()
+            self.decisions.pop(cmd["id"], None)
+            if reason:
+                self.record_action_event(
+                    cmd, outcome="held_denied", error=reason,
+                    duration_ms=round((time.monotonic() - t0) * 1000),
+                    via=via, elements=elements, app=act_app,
+                )
+                self.send({"type": "computer.safety.finished", "id": cmd["id"], "allowed": False, "reason": reason})
+        if reason:
+            return False
+        self.send({"type": "computer.safety.finished", "id": cmd["id"], "allowed": True})
+        self.emit_status("acting", f"Approved: {what}")
+        return True
 
-    async def run_plan(self, steps, frame=None, via=None, follow=None):
-        """_run_plan, and whether the plan ended with a screenshot of the screen: the planner's next picture is then the
-        whole display, also where pictures show only the front window."""
-        self.whole_screen = False
-        if not steps:
-            return None, [], [], {"type": "plan.completed", "plan_id": None}
-        plan_id, sent, results, end = out = await self._run_plan_locked(steps, frame, via, follow)
-        last = sent[-1] if sent else {}
-        self.whole_screen = (last.get("action") == "screenshot" and last.get("scope", "screen") == "screen"
-                             and not last.get("region") and not last.get("earlier") and len(results) == len(sent)
-                             and (end or {}).get("type") == "plan.completed")
-        return out
-
-    async def _run_plan_locked(self, steps, frame, via, follow):
-        """_run_plan with the hands lock held, unless every step runs on the server."""
-        if self.takeover.is_set() or all(st["action"] in LOCAL_ACTIONS for st in steps):
-            return await self._run_plan(steps, frame, via, follow)
-        async with self.hands_lock:
-            await self.settled()
-            if self.takeover.is_set():
-                return None, [], [], {"type": "user.takeover"}
-            self.uses_hands(steps)
-            await self.raise_home()
-            return await self._run_plan(steps, frame, via, follow)
-
-    async def append_step(self, plan_id, sent, follow):
-        """Adds the step `follow` returns, if any, to a plan that still runs."""
-        step = await follow()
-        if step and plan_id in self.plans:
-            self.next_id += 1
-            sent.append({"id": f"c{self.next_id}", **step})
-            self.plans[plan_id][1].add(sent[-1]["id"])
-            self.send({"type": "plan.append", "plan_id": plan_id, "steps": sent[-1:]})
-
-    async def _run_plan(self, steps, frame=None, via=None, follow=None):
-        """Send steps (with check and timeout_ms) as one computer.plan.
-
-        Returns (plan_id, sent steps, plan.step_result messages, end), where end is the plan.completed,
-        plan.check_failed, plan.stopped, computer.input.nack, user.takeover or failed plan.step_result message, or
-        {"type": "timeout"}. Sends plan.cancel unless the client ended the plan itself. `follow` may return one more
-        step while the plan runs; it is left out of the sent steps when the plan had ended before the client got it.
-        """
-        if self.takeover.is_set():
-            return None, [], [], {"type": "user.takeover"}
+    def before_plan(self, steps):
+        """What the session has to know of the steps of a plan before they go out."""
         self.hide_typed(steps)
         if any(step.get("action") == "read_text" for step in steps):
             self.model.text_requested = True
@@ -3204,124 +2971,6 @@ class Session:
                         self.eyes.look({"id": i})
             if step.get("action") == "screenshot" and ("region" in step or "earlier" in step):
                 self.model.look.append(step)  # for the planner's next turn
-        self.next_plan += 1
-        plan_id = f"p{self.next_plan}"
-        elements = dict(self.ax)
-        sent = []
-        for step in steps:
-            self.next_id += 1
-            sent.append({"id": f"c{self.next_id}", **{k: v for k, v in step.items() if step["action"] != "live" or k not in live.OWN}})
-            if step["action"] == "watch":
-                sent[-1]["watch_id"] = uuid.uuid4().hex
-                self.watching[sent[-1]["watch_id"]] = (step.get("region"), [])
-        if local := [st for st in sent if st["action"] in LOCAL_ACTIONS]:
-            results = []
-            for st in local:
-                res = {**self.run_local(st, via or "plan"), "type": "plan.step_result", "plan_id": plan_id}
-                if not res["ok"]:
-                    return plan_id, sent, results, res
-                results.append(res)
-            if len(local) == len(sent):
-                return plan_id, sent, results, {"type": "plan.completed", "plan_id": plan_id}
-            # ponytail: local steps in a mixed plan run first, out of order; plans stream one step at a time anyway.
-            sent = [st for st in sent if st["action"] not in LOCAL_ACTIONS]
-        for st in sent:  # what the task is about, for the texts that come and go near it
-            target = elements.get(t) if isinstance(t := st.get("target"), str) else next(
-                (e for e in elements.values() if isinstance(t, dict) and t.get("name") and e.get("name") == t["name"]), None)
-            if place := st.get("region") or (target or {}).get("frame") or ([st["x"], st["y"], 0, 0] if "x" in st and "y" in st else None):
-                self.flashes.places.append(place)
-        self.flashes.ran(time.monotonic())
-        q = asyncio.Queue()
-        self.plans[plan_id] = (q, {s["id"] for s in sent})
-        self.send({"type": "computer.plan", "plan_id": plan_id, "steps": sent,
-                   **({"view": self.view} if self.view is not None else {}), **self.planned_on(via)})
-        more = follow and self.spawn(self.append_step(plan_id, sent, follow))
-        step_t0 = time.monotonic()
-        self.dispatched.append(step_t0)
-        self.vlog("command", json.dumps(sent[0]))
-        if frame:
-            self.latencies.append((step_t0 - frame.arrived) * 1000)
-        results, end = [], None
-        try:
-            while end is None:
-                step_idx = min(len(results), len(sent) - 1)
-                step = sent[step_idx]
-                if not self.at_step or self.at_step[1] is not step:
-                    self.runs(step)
-                self.at_step = plan_id, step, step_t0, sent[step_idx:]
-                own_ms = step.get("timeout_ms", 2000) + step.get("ms", 0)
-                own_ms += max(st.get("hold_ms", 0) for st in sent[:step_idx + 1])  # a step can wait for an earlier hold
-                if "at_ms" in step and step_idx:
-                    own_ms += step["at_ms"] - sent[step_idx - 1].get("at_ms", 0)
-                own_ms += 3000 * step.get("at_interval", 0)  # the client knows how long an interval is
-                try:
-                    msg = await self.input_result(q.get(), {step["id"]}, RESULT_TIMEOUT_S + own_ms / 1000)
-                except TimeoutError:
-                    end = {"type": "timeout"}
-                    self.record_action_event(
-                        step, outcome="timeout", error="timeout",
-                        duration_ms=round((time.monotonic() - step_t0) * 1000),
-                        via=via or "plan", elements=elements,
-                    )
-                    continue
-                now = time.monotonic()
-                dur_ms = round((now - step_t0) * 1000)
-                if msg["type"] == "plan.step_result" and msg.get("ok"):
-                    results.append(msg)
-                    self.step_done()
-                    if step["action"] == "read_text":
-                        self.model.texts.append((self.ax_app or self.frontmost_app, self.ax_window, self.window_text))
-                    self.record_action_event(
-                        step, outcome="ok", duration_ms=dur_ms, settle_ms=msg.get("settle_ms"),
-                        via=via or "plan", elements=elements, delivery=msg.get("delivery"),
-                        load_ms=(msg.get("load") or {}).get("ms"), frame_ms=msg.get("frame_ms"),
-                    )
-                    step_t0 = now
-                else:
-                    end = msg
-                    mtype = msg["type"]
-                    if mtype == "plan.check_failed":
-                        self.record_action_event(
-                            step, outcome="failed",
-                            error=f"check_failed: {msg.get('reason') or ('ended early' if msg.get('early') else '')}".strip(": "),
-                            duration_ms=dur_ms, settle_ms=msg.get("settle_ms"),
-                            via=via or "plan", elements=elements, check_failed=True,
-                            load_ms=(msg.get("load") or {}).get("ms"), frame_ms=msg.get("frame_ms"),
-                        )
-                    elif mtype == "plan.step_result":
-                        self.record_action_event(
-                            step, outcome="failed", error=str(msg.get("error") or "failed"),
-                            duration_ms=dur_ms, settle_ms=msg.get("settle_ms"),
-                            via=via or "plan", elements=elements,
-                        )
-                    elif mtype == "computer.input.nack":
-                        reason = msg.get("reason") or "nack"
-                        detail = msg.get("detail")
-                        err = f"{reason}: {detail}" if detail else str(reason)
-                        self.record_action_event(
-                            step, outcome={"user_takeover": "takeover", "replaced": "replaced"}.get(reason, "refused"),
-                            error=err, duration_ms=dur_ms, via=via or "plan", elements=elements,
-                        )
-                    elif mtype == "plan.backgrounded":
-                        self.record_action_event(step, outcome="background", duration_ms=dur_ms, via=via or "plan", elements=elements)
-                    elif mtype == "user.takeover" and len(results) < len(sent):
-                        self.record_action_event(
-                            step, outcome="takeover", error="user_takeover",
-                            duration_ms=dur_ms, via=via or "plan", elements=elements,
-                        )
-            if follow and end["type"] == "plan.completed":
-                del sent[len(results):]
-            return plan_id, sent, results, end
-        finally:
-            if more:
-                more.cancel()
-            self.at_step = None
-            del self.plans[plan_id]
-            for step in sent:
-                if watched := self.watching.pop(step.get("watch_id"), None):
-                    self.watched.append(watched)
-            if end is None or end["type"] in ("user.takeover", "timeout", "plan.step_result"):
-                self.send({"type": "plan.cancel", "plan_id": plan_id})
 
     def summary(self):
         media = f"video frames={self.frames_seen} audio frames={self.audio_seq}"

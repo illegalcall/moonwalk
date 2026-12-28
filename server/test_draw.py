@@ -7,8 +7,10 @@ import numpy as np
 import pytest
 
 import claude_cli
+import pictures
 import server
-from claude_cli import draw_grid, encode_frame, parse_action
+from claude_cli import encode_frame, parse_action
+from pictures import draw_grid
 from test_claude_cli import MAIL, make_session
 from test_plan import SPLIT
 
@@ -59,7 +61,7 @@ def test_grid_on_a_cropped_window_and_on_a_display_left_of_the_main_one():
 
 def test_labels_are_the_exact_points(monkeypatch):
     drawn = []
-    monkeypatch.setattr(claude_cli, "_label", lambda arr, text, x, y: drawn.append(text))
+    monkeypatch.setattr(pictures, "_label", lambda arr, text, x, y: drawn.append(text))
     draw_grid(blank(1280, 720), -1512, 0, 1512 / 1280, 850 / 720)  # 1.18 points per pixel: rounding would show
     assert drawn[:7] == ["-1400", "-1200", "-1000", "-800", "-600", "-400", "-200"]
     assert all(int(t) % 200 == 0 for t in drawn)
@@ -93,7 +95,7 @@ def test_encode_frame_draws_the_grid_where_the_points_are():
 
 def test_the_grid_can_show_the_pixels_of_another_picture(monkeypatch):
     drawn = {}
-    monkeypatch.setattr(claude_cli, "_label", lambda arr, text, x, y: drawn.setdefault(text, (x, y)))
+    monkeypatch.setattr(pictures, "_label", lambda arr, text, x, y: drawn.setdefault(text, (x, y)))
     whole = claude_cli.View(1512, -120, 2, 2)
     # The part at (1712, 80), 800x400 points, is [100, 100, 400, 200] in the whole picture.
     encode_frame(frame(blank(2560, 1440)), {"x": 1512, "y": -120, "width": 2560, "height": 1440}, (1712, 80, 800, 400), grid=whole)

@@ -13,6 +13,7 @@ import pytest
 
 import claude_cli
 import live
+import pictures
 from claude_cli import View, parse_action
 from test_judge import judged, kinds, listening  # noqa: F401  judged is a fixture
 
@@ -137,7 +138,7 @@ def test_a_loop_gets_the_part_of_the_screenshot_it_looks_at_or_as_much_as_fits()
     noise = av.VideoFrame.from_ndarray(np.random.default_rng(1).integers(0, 255, (450, 720, 3), np.uint8), format="rgb24")
     got, w, h = look(noise)
     (x, y), box = got["look"]["at"], got["look"]["box"]
-    assert len(got["look"]["pic"]) < claude_cli.MAX_PIC and (x + box[0], y + box[1]) == (300, 200) and 100 < w < 720
+    assert len(got["look"]["pic"]) < pictures.MAX_PIC and (x + box[0], y + box[1]) == (300, 200) and 100 < w < 720
 
 
 def test_the_picture_goes_to_the_client_once_and_fits_into_a_message(monkeypatch, tmp_path):
@@ -149,7 +150,7 @@ def test_the_picture_goes_to_the_client_once_and_fits_into_a_message(monkeypatch
     raw = next(json.dumps(m) for m in s.channel.sent if m["type"] == "computer.plan")
     assert raw.count("data:image") == 1 and 50_000 < len(raw) < 200_000 and s.live_page["loop"] == step["loop"]
     page = (live.LOOP * 9)[:live.MAX_PAGE]
-    full = live.written({**step["loop"], "look": {**step["loop"]["look"], "pic": "x" * claude_cli.MAX_PIC}, "page": page})
+    full = live.written({**step["loop"], "look": {**step["loop"]["look"], "pic": "x" * pictures.MAX_PIC}, "page": page})
     assert len(page) == live.MAX_PAGE and len(json.dumps({"type": "computer.plan", "steps": [{**step, "html": full, "loop": None}]})) < 262_144
 
 

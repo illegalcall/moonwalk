@@ -5,8 +5,8 @@ import time
 import av
 import numpy as np
 
-import claude_cli
 import directed
+import local_voice
 from server import Frame
 from observation import Observation
 from test_claude_cli import MAIL, make_session
@@ -14,7 +14,7 @@ from test_directed import talk
 
 
 def test_fastpath_no_effect_never_claims_done_or_repeats(monkeypatch):
-    monkeypatch.setattr(claude_cli, 'LOCAL_CHANGE_TIMEOUT_S', 0.06)
+    monkeypatch.setattr(local_voice, 'LOCAL_CHANGE_TIMEOUT_S', 0.06)
     s = make_session(MAIL)
     s.channel.no_effect = True
     async def scenario():
@@ -83,7 +83,7 @@ def test_screen_change_outside_active_window_is_ignored():
 
 
 def test_fastpath_waits_for_ax_change_without_delaying_or_repeating_action(monkeypatch):
-    monkeypatch.setattr(claude_cli, 'LOCAL_CHANGE_TIMEOUT_S', 0.2)
+    monkeypatch.setattr(local_voice, 'LOCAL_CHANGE_TIMEOUT_S', 0.2)
     s = make_session(MAIL)
     s.channel.no_effect = True
     dispatch = []
@@ -119,7 +119,7 @@ def test_directed_copy_and_save_without_observable_change_are_neutral(monkeypatc
 
 
 def test_fastpath_uses_video_when_ax_does_not_change(monkeypatch):
-    monkeypatch.setattr(claude_cli, 'LOCAL_CHANGE_TIMEOUT_S', 0.2)
+    monkeypatch.setattr(local_voice, 'LOCAL_CHANGE_TIMEOUT_S', 0.2)
     s = make_session(MAIL)
     s.channel.no_effect = True
     s.recent.clear()
