@@ -136,6 +136,7 @@ class CodexCLI(ClaudeCLI):
         super().__init__(session)
         self.model = model or os.environ.get("MOONWALK_CODEX_MODEL", MODEL)
         self.catalog = {}  # what the CLI says about each model
+        self.listed = None  # the file with it for the running app-server
         self.turn_id = None
         self.aborted = False
 
@@ -166,11 +167,14 @@ class CodexCLI(ClaudeCLI):
         servers = [a for n in mcp_servers() for a in ("-c", f"mcp_servers.{n}.enabled=false")]
         self.thread, rpc, t0 = None, None, time.monotonic()
         try:
-            catalog, listed = Path(tempfile.gettempdir()) / "moonwalk-codex-models.json", await model_catalog(env)
+            listed = await model_catalog(env)
             self.catalog = {m["slug"]: m for m in listed["models"]}
-            catalog.write_text(json.dumps(listed))
-            rpc = await RPC.launch([*CODEX, "app-server", *args, *servers, "-c", f'model_catalog_json="{catalog}"'], env,
-                                   "codex app-server")
+            # Codex reads it again at every turn; closing it deletes it.
+            self.listed = tempfile.NamedTemporaryFile("w", prefix="moonwalk-codex-models-", suffix=".json")
+            self.listed.write(json.dumps(listed))
+            self.listed.flush()
+            rpc = await RPC.launch([*CODEX, "app-server", *args, *servers, "-c",
+                                    f'model_catalog_json="{self.listed.name}"'], env, "codex app-server")
             await rpc.request("initialize", {"clientInfo": {"name": "moonwalk", "version": "0"}}, HANDSHAKE_S)
             rpc.notify("initialized", {})
             await self.start_thread(rpc)
@@ -250,6 +254,8 @@ class CodexCLI(ClaudeCLI):
         if self.proc:
             self.proc.cancel()  # launch() ends the process if it is still starting
         await super().close()
+        if self.listed:
+            self.listed.close()
 
     def stop_turn(self, rpc):
         # The answer is not awaited: the turn ends with turn/completed either way.

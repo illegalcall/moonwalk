@@ -3,6 +3,7 @@ import asyncio
 import json
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -137,6 +138,24 @@ def test_plan_mode_streams_steps(monkeypatch, fake):
     plans = [m for m in s.channel.sent if m["type"] == "computer.plan"]
     assert [p["steps"][0]["action"] for p in plans] == ["click", "type"] and len(plans[0]["steps"]) == 1
     assert out[-1] == {"type": "agent.message", "text": "ok"}
+
+
+def test_two_servers_keep_their_own_model_lists(monkeypatch, fake):
+    async def go():
+        models = []
+        for slug in ("gpt-a", "gpt-b"):
+            monkeypatch.setattr(codex_cli, "CODEX", [sys.executable, "-c", FAKE_SERVER.replace("gpt-6-luna", slug)])
+            models.append(codex_cli.CodexCLI(session(monkeypatch, [])))
+            models[-1].proc = asyncio.ensure_future(models[-1].launch())
+            await models[-1].proc
+        argv = [e["argv"] for e in map(json.loads, fake.read_text().splitlines()) if "argv" in e]
+        files = [Path(json.loads(a.split("=", 1)[1])) for args in argv for a in args if a.startswith("model_catalog_json=")]
+        assert [[m["slug"] for m in json.loads(f.read_text())["models"]] for f in files] == [["gpt-a"], ["gpt-b"]]
+        await models[1].close()
+        assert files[0].exists() and not files[1].exists()
+        await models[0].close()
+        assert not files[0].exists()
+    asyncio.run(go())
 
 
 def test_failed_turn(monkeypatch, fake):
