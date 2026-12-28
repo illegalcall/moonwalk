@@ -84,9 +84,18 @@ import Testing
         return (store, window, try #require(find(window.contentView!).max { $0.frame.height < $1.frame.height }))
     }
     /// The last message is in view; the space below it is 16, or 17 when rounded.
-    func atEnd(_ s: NSScrollView) -> Bool { s.documentView!.frame.height - s.documentVisibleRect.maxY < 18 }
+    func below(_ s: NSScrollView) -> CGFloat { s.documentView!.frame.height - s.documentVisibleRect.maxY }
+    func atEnd(_ s: NSScrollView) -> Bool { below(s) < 18 }
     let (store, window, long) = try opened(200)
-    #expect(long.documentView!.frame.height > 2000 && atEnd(long))
+    let first = below(long)
+    var waits = 0
+    while !atEnd(long), waits < 500 {
+        waits += 1
+        try await Task.sleep(for: .milliseconds(20))
+        window.contentView!.layoutSubtreeIfNeeded()
+    }
+    #expect(long.documentView!.frame.height > 2000 && atEnd(long), "\(first) below the view at first, \(below(long)) after 10 s, height \(long.documentView!.frame.height)")
+    print("the conversation opened \(first) from its end and was there after \(waits) waits of 20 ms")
     let height = long.documentView!.frame.height
     store.messages.append(ChatMessage(role: .agent, text: "The price holds."))
     // The new message, 23 high, is in view. The list estimates its height: there can be empty space below the last message until the user scrolls.

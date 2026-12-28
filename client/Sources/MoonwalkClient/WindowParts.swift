@@ -271,6 +271,25 @@ struct Notice<Action: View>: View {
     }
 }
 
+/// The prompt of a text field while it is empty: macOS 26 draws the field's own prompt in a weaker grey than ours.
+private struct Prompt: ViewModifier {
+    let text: String, shown: Bool, color: Color
+    /// Letters an input method has not finished are in the field, but not yet in its text. Only the selection tells of them.
+    @State private var composing = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(alignment: .leading) { if shown, !composing { Text(text).foregroundStyle(color).lineLimit(1).accessibilityHidden(true) } }
+            .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) {
+                composing = ($0.object as? NSTextView).map { $0.hasMarkedText() && !$0.string.isEmpty } ?? false
+            }
+    }
+}
+
+extension View {
+    func prompt(_ text: String, shown: Bool, _ color: Color = W.dim) -> some View { modifier(Prompt(text: text, shown: shown, color: color)) }
+}
+
 struct SearchField: View {
     let placeholder: String
     @Binding var text: String
@@ -279,7 +298,8 @@ struct SearchField: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").foregroundStyle(W.dim).accessibilityHidden(true)
-            TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(W.dim)).textFieldStyle(.plain).lineLimit(1).onSubmit(onSubmit)
+            TextField(placeholder, text: $text, prompt: Text(verbatim: "")).prompt(placeholder, shown: text.isEmpty)
+                .textFieldStyle(.plain).lineLimit(1).onSubmit(onSubmit)
             if !text.isEmpty {
                 Button {
                     text = ""

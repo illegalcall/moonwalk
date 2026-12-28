@@ -662,14 +662,14 @@ func opensInBrowser(_ url: URL, app: String?) -> Bool {
 /// Pastes `text` as plain text with cmd+v. The clipboard gets the user's content back afterwards.
 /// `shown` reads the field, which ends the wait for the app to take the text.
 func paste(_ text: String, clipboard: Clipboard = .general, press: () -> Void = { key(keyCodes["v"]!, .maskCommand) },
-           shown: () -> String? = { nil }, stopped: () -> Bool = { false }) -> Ended {
+           shown: () -> String? = { nil }, stopped: () -> Bool = { false }, within: Double = 0.08) -> Ended {
     let before = shown()
     guard clipboard.put(text) else { return .failed("could not put the text on the clipboard") }
     usleep(40_000)
     defer { clipboard.restoreLater() }
     guard !stopped() else { return .failed("the paste was stopped") }
     press()
-    let end = CACurrentMediaTime() + 0.08
+    let end = CACurrentMediaTime() + within
     repeat { usleep(10_000) } while CACurrentMediaTime() < end && !(shown().map { $0 != before && $0.contains(text) } ?? false)
     return .ok("pasted \(text.count) chars")
 }

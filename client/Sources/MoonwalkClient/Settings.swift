@@ -162,8 +162,10 @@ struct ProviderRow: View {
                     Button("Use") { select(nil) }.buttonStyle(PillStyle()).accessibilityLabel("Use \(provider.title)")
                 }
             } else if provider.kind == "api" {
-                if needsAddress { field { TextField("Address", text: $address, prompt: Text("Address").foregroundStyle(W.dim)) } }
-                field { SecureField("API key for \(provider.title)", text: $key, prompt: Text("API key").foregroundStyle(W.dim)).onSubmit(connect) }
+                if needsAddress { field { TextField("Address", text: $address, prompt: Text(verbatim: "")).prompt("Address", shown: address.isEmpty) } }
+                field {
+                    SecureField("API key for \(provider.title)", text: $key, prompt: Text(verbatim: "")).prompt("API key", shown: key.isEmpty).onSubmit(connect)
+                }
                 Button("Connect", action: connect).buttonStyle(PillStyle()).disabled(needsAddress ? address.isEmpty : key.isEmpty)
             } else if line != nil {
                 if !open { Button(help == true ? "Hide" : "Set up") {
@@ -237,7 +239,7 @@ struct ModelPicker: View {
         let found = list.matching(search), used = found.filter { $0.used == true }
         VStack(alignment: .leading, spacing: 8) {
             if list.long {
-                TextField("Search models", text: $search, prompt: Text("Search \(list.models.count) models").foregroundStyle(W.ink))
+                TextField("Search models", text: $search, prompt: Text(verbatim: "")).prompt("Search \(list.models.count) models", shown: search.isEmpty, W.ink)
                     .labelsHidden().textFieldStyle(.plain).font(W.body).focused($typing)
                     .onSubmit { if !search.isEmpty, let m = found.first { choose(m.id) } }
                     .padding(.horizontal, 12).frame(height: W.control)

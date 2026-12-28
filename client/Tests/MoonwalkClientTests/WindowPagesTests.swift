@@ -120,7 +120,7 @@ private func usage(_ range: String, days: String = "[]", hours: String? = nil) t
     w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     w.contentView = host
     host.layoutSubtreeIfNeeded()
-    return try fields(host).map { f in
+    return try fields(host).filter(\.isEditable).map { f in
         try #require(w.makeFirstResponder(f))
         let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
@@ -155,7 +155,7 @@ private func usage(_ range: String, days: String = "[]", hours: String? = nil) t
         SearchField(placeholder: "Search", text: .constant("")) {}
     }.frame(width: 700, height: 200))
     host.layoutSubtreeIfNeeded()
-    #expect(fields(host).map(\.usesSingleLineMode) == [true, true, true])
+    #expect(fields(host).filter(\.isEditable).map(\.usesSingleLineMode) == [true, true, true])
 }
 
 @MainActor @Test func promptsAreReadable() throws {
@@ -173,4 +173,35 @@ private func usage(_ range: String, days: String = "[]", hours: String? = nil) t
         let c = try promptContrasts(ModelPicker(list: list) { _ in }, size: CGSize(width: 380, height: 420), on: back, dark: dark)
         #expect(c.count == 1 && c.allSatisfy { $0 >= 4.5 }, "search, \(back == solid ? "solid" : "over a window"), dark \(dark): \(c)")
     }
+}
+
+/// An input method writes into the field before the field's text changes.
+@MainActor @Test func aPromptGoesWhileAnInputMethodComposes() async throws {
+    let host = NSHostingView(rootView: SearchField(placeholder: "Search all requests", text: .constant("")) {}.frame(width: 300, height: 60).background(Look.Window.solid))
+    let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 60), styleMask: .borderless, backing: .buffered, defer: true)
+    w.isReleasedWhenClosed = false
+    w.contentView = host
+    host.layoutSubtreeIfNeeded()
+    let f = try #require(fields(host).first { $0.isEditable })
+    try #require(w.makeFirstResponder(f))
+    let editor = try #require(f.currentEditor() as? NSTextView)
+    /// Whether something is drawn where the prompt ends, to the right of one composed letter.
+    func drawn() -> Bool {
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let k = CGFloat(rep.pixelsHigh) / 60, r = f.convert(f.bounds, to: host).insetBy(dx: 0, dy: 1)
+        var greens: Set<Int> = []
+        for y in Int(r.minY * k)..<Int(r.maxY * k) { for x in Int((r.minX + 40) * k)..<Int((r.minX + 100) * k) {
+            var p = [0, 0, 0, 0]
+            rep.getPixel(&p, atX: x, y: y)
+            greens.insert(p[1])
+        } }
+        return greens.max()! - greens.min()! > 20
+    }
+    #expect(await until { drawn() })
+    editor.setMarkedText("\u{306B}", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(await until { !drawn() }, "the prompt lies under the letters")
+    editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(await until { drawn() }, "the prompt does not come back")
 }

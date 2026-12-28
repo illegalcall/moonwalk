@@ -473,7 +473,7 @@ private final class Unseen: NSWindow {
     let p = try await Page("<script>let n=0;page.on('screen',s=>{page.log('picture',++n,s.changed)},{region:[0,0,100,100],width:4})</script>") { $0.onLog = { log = $0 } }
     let window = Unseen(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: .borderless, backing: .buffered, defer: true)
     window.isReleasedWhenClosed = false
-    window.contentView!.addSubview(p.live.view!)
+    window.contentView!.addSubview(try #require(p.live.view))
     p.live.look(picture(square: nil), at: 1)
     try await p.until { log.hasSuffix(" 0") && log.split(separator: "\n").count == 20 }
     #expect(!log.contains("picture 1 "), "only the last lines")
@@ -496,7 +496,7 @@ private final class Unseen: NSWindow {
 
 @MainActor @Test func aPageThatCrashesEnds() async throws {
     let p = try await Page("<p>hi")
-    let pid = p.live.view!.value(forKey: "_webProcessIdentifier") as! pid_t
+    let pid = try #require(p.live.view).value(forKey: "_webProcessIdentifier") as! pid_t
     #expect(pid > 0 && kill(pid, SIGKILL) == 0)
     try await p.until { !p.live.state.on }
     #expect(p.live.state.why == "the page crashed" && p.letGo == [true])
@@ -559,7 +559,7 @@ private final class Unseen: NSWindow {
     p.live.onLog = { log = $0 }
     let window = Unseen(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: .borderless, backing: .buffered, defer: true)
     window.isReleasedWhenClosed = false
-    window.contentView!.addSubview(p.live.view!)
+    window.contentView!.addSubview(try #require(p.live.view))
     let start = CACurrentMediaTime()
     for _ in 0..<400 where p.live.state.on && p.told.isEmpty && !done(log) {
         p.live.look(squares(things), at: 1 + (CACurrentMediaTime() - start) * faster)

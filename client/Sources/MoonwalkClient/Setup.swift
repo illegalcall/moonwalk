@@ -119,7 +119,7 @@ struct SetupView: View {
         if open.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
-                    TextField("Your request", text: $request, prompt: Text("Your request").foregroundStyle(W.dim))
+                    TextField("Your request", text: $request, prompt: Text(verbatim: "")).prompt("Your request", shown: request.isEmpty)
                         .labelsHidden().textFieldStyle(.plain).font(W.body).onSubmit { send(request) }
                         .padding(.horizontal, 14).frame(height: 36).background(W.tile, in: Capsule()).overlay { Capsule().strokeBorder(W.lit) }
                     Button("Send") { send(request) }.buttonStyle(PillStyle(strong: true)).disabled(!connected || request.isEmpty)

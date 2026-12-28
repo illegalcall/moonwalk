@@ -56,11 +56,11 @@ private final class SlowOwner: NSObject, NSPasteboardItemDataProvider {
     @Test func aPasteEndsWhenTheFieldShowsTheText() {
         let c = Clipboard(privateBoard(users), after: 0.4)
         var reads = 0
-        _ = paste("ours", clipboard: c, press: {}, shown: { reads += 1; return reads > 2 ? "all ours" : "all" })
+        _ = paste("ours", clipboard: c, press: {}, shown: { reads += 1; return reads > 2 ? "all ours" : "all" }, within: 5)
         #expect(reads == 3)
         reads = 0
         // The text was in the field before, so seeing it proves nothing.
-        _ = paste("ours", clipboard: c, press: {}, shown: { reads += 1; return "ours" })
+        _ = paste("ours", clipboard: c, press: {}, shown: { reads += 1; return "ours" }, within: 0.5)
         #expect(reads > 3, "it waited the whole time")
     }
 

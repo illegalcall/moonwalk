@@ -41,3 +41,5 @@ jobs:
       - run: swift build --build-tests
       # These three make a real microphone unit.
       - run: swift test --skip-build --skip 'aDeviceChangeKeepsTheIOUnit|otherSoundIsSetToFullWhenAUnit|aBrokenEngineIsReplacedOnce'
+        env:
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 3 # all at once is too much for 3 cores
