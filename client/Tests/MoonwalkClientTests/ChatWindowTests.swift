@@ -155,7 +155,17 @@ import Testing
     let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = host
-    func selectable(_ v: NSView) -> Bool { "\(type(of: v))".contains("TextInteraction") || v.subviews.contains(where: selectable) }
+    func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+    /// What is selected in each view that takes the keys, after Select All.
+    func selected() -> [String] {
+        views(host).compactMap {
+            guard $0.acceptsFirstResponder, window.makeFirstResponder($0) else { return nil }
+            window.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil)
+            defer { window.makeFirstResponder(nil) }
+            return (window.firstResponder as? NSAccessibilityProtocol)?.accessibilitySelectedText()
+        }
+    }
+    func selectable() -> Bool { ["It asks 31 for a kilo", "long enough to wrap", "The price holds."].allSatisfy { t in selected().contains { $0.contains(t) } } }
     func picture() throws -> Data? {
         let r = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: r)
@@ -163,12 +173,12 @@ import Testing
     }
     host.layoutSubtreeIfNeeded()
     let before = try picture(), size = host.fittingSize
-    #expect(!selectable(host))
-    for _ in 0..<600 where !selectable(host) {
+    #expect(!selectable())
+    for _ in 0..<600 where !selectable() {
         try await Task.sleep(for: .milliseconds(50))
         host.layoutSubtreeIfNeeded()
     }
-    #expect(selectable(host))
+    #expect(selectable(), "\(selected()) in \(views(host).map { type(of: $0) })")
     #expect(try picture() == before && host.fittingSize == size)
 }
 

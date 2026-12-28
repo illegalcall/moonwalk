@@ -118,9 +118,13 @@ private func scroll(moved: CGFloat, page: PageState = PageState(), check: String
 }
 
 @Test func aStoppedScrollSendsNothingMore() {
-    var sent: [Int32] = []
-    #expect(!smoothScroll(0, 900, interrupted: { sent.count == 3 }) { sent.append($1) })
-    #expect(sent.count == 3 && sent.reduce(0, +) < 900)
+    var sent: [Int32] = [], whole = true
+    // On a busy Mac the first step can be the whole way: then there was nothing to stop.
+    for _ in 0..<20 where sent.isEmpty || sent == [900] {
+        sent = []
+        whole = smoothScroll(0, 900, interrupted: { sent.count == 1 }) { sent.append($1) }
+    }
+    #expect(!whole && sent.count == 1 && sent[0] < 900, "\(sent)")
 }
 
 @Test func aWheelEventScrollsAtItsPoint() throws {

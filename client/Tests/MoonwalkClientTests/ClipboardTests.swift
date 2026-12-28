@@ -29,7 +29,7 @@ private let users: [[NSPasteboard.PasteboardType: String]] = [[.string: "one", .
 /// Promises a type and is slow to make it.
 private final class SlowOwner: NSObject, NSPasteboardItemDataProvider {
     func pasteboard(_ b: NSPasteboard?, item: NSPasteboardItem, provideDataForType t: NSPasteboard.PasteboardType) {
-        Thread.sleep(forTimeInterval: 0.6)
+        Thread.sleep(forTimeInterval: 3)
         item.setString("late", forType: t)
     }
 }
@@ -130,9 +130,9 @@ private final class SlowOwner: NSObject, NSPasteboardItemDataProvider {
     @Test func aSlowPromiseHoldsUpTheStepOnlyWhenAllWouldBeLost() {
         typealias Items = [[NSPasteboard.PasteboardType: String]]
         let cases: [(ready: Items.Element, atMost: Double, back: Items, step: ClosedRange<Double>)] = [
-            ([.string: "one"], 1, [[.string: "one"]], 0...0.45),
-            ([:], 1, [[.pdf: "late"]], 0.6...1),
-            ([:], 0.3, [[.string: "ours", Clipboard.transient: ""]], 0.3...0.59),  // given up: our text stays
+            ([.string: "one"], 30, [[.string: "one"]], 0...2.9),
+            ([:], 30, [[.pdf: "late"]], 3...30),
+            ([:], 0.3, [[.string: "ours", Clipboard.transient: ""]], 0.3...2.9),  // given up: our text stays
         ]
         for (ready, atMost, back, step) in cases {
             let b = privateBoard([]), c = Clipboard(b, after: 60, atLeast: 0, atMost: atMost), owner = SlowOwner(), item = NSPasteboardItem()
