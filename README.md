@@ -14,11 +14,17 @@ Moonwalk is a Mac app that uses your Mac for you. You say or type what you want,
 - Claude Code with a paid Claude plan or a Console account, or another agent or an API key. What Moonwalk does counts towards the limits or the bill of that account.
 - About 1 GB of free space, and internet at the first start
 
-To build it: Xcode 26 or newer and [uv](https://docs.astral.sh/uv/).
+To build it yourself: Xcode 26 or newer and [uv](https://docs.astral.sh/uv/).
+
+## Download
+
+[Moonwalk.dmg](https://github.com/illegalcall/moonwalk/releases/latest/download/Moonwalk.dmg). Open it, drag moonwalk onto Applications and open it there.
+
+The app is not registered with Apple, so Apple has not checked it for malware, and macOS blocks it the first time. [SETUP.md](SETUP.md#2-download-and-open-moonwalk) shows how to open it. An app you built yourself opens normally.
 
 ## Set up
 
-[SETUP.md](SETUP.md) goes from an empty Mac to the first request: Claude Code and the other agents, API keys, a model on your own Mac, permissions, what to do when something does not work, and how to remove it all.
+[SETUP.md](SETUP.md) goes from an empty Mac to the first request: the download or building from the code, Claude Code and the other agents, API keys, a model on your own Mac, permissions, what to do when something does not work, and how to remove it all.
 
 ## Permissions
 
@@ -54,7 +60,7 @@ The Memory page shows what it remembers and can forget it. "Clear history" on th
 - It watches one display at a time.
 - Apps that tell macOS little about their controls, such as games and drawing apps, are slower and go wrong more often.
 - The standard speech model knows 14 languages. Hindi loads a second one by itself, 645 MB; others need another model from the settings.
-- The app is not registered with Apple. A copy you built yourself opens normally; macOS blocks a downloaded copy until you allow it in System Settings > Privacy & Security.
+- It does not update itself. Download the new version and replace the app.
 
 ## How it is built
 

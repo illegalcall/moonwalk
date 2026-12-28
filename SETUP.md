@@ -1,10 +1,30 @@
 # Set up Moonwalk
 
-From an empty Mac to the first request. You type the commands in Terminal: press Command+Space, type `Terminal` and press Return. Paste one line at a time and press Return after each.
+From an empty Mac to the first request. Some steps need Terminal: press Command+Space, type `Terminal` and press Return. Paste one line at a time and press Return after each.
 
 ## 1. What you need
 
 - A Mac with Apple silicon (M1 or newer) and macOS 26 or newer
+- About 1 GB of free space and an internet connection
+- An account for the agent, which does the thinking. Claude Code is the one Moonwalk is made and tested with. It needs a paid Claude plan (Pro, Max, Ultra, Team or Enterprise) or a Claude Console account with credit; the free plan is not enough. What Moonwalk does counts towards the limits or the bill of that account. Section 6 has the other agents.
+
+## 2. Download and open Moonwalk
+
+1. Download [Moonwalk.dmg](https://github.com/illegalcall/moonwalk/releases/latest/download/Moonwalk.dmg) and open it.
+2. Drag moonwalk onto Applications.
+3. Open moonwalk in your Applications folder. macOS blocks it and says "“moonwalk” Not Opened". Click "Done".
+4. Open System Settings, click "Privacy & Security" and scroll down to "Security".
+5. Next to "“moonwalk” was blocked to protect your Mac", click "Open Anyway". The button is there for about an hour after step 3; if it is gone, open moonwalk again.
+6. macOS asks once more. Confirm that you want to open it and enter your Mac password.
+
+macOS blocks it because the app is not registered with Apple, so Apple has not checked it for malware. Do this only if you trust the app and downloaded it from the address above. [Apple's page](https://support.apple.com/en-us/102445) describes the same steps. After that it opens normally.
+
+Moonwalk does not update itself. For a new version, quit Moonwalk, download it again and replace the app in Applications. macOS blocks the new version once too, and it can ask for the permissions again.
+
+### Or build it from the code
+
+You need two more things:
+
 - [Xcode 26](https://developer.apple.com/xcode/) or newer. Open it once after the installation, so that it can finish.
 - [uv](https://docs.astral.sh/uv/), which gets Python and the packages:
 
@@ -12,9 +32,7 @@ From an empty Mac to the first request. You type the commands in Terminal: press
   curl -LsSf https://astral.sh/uv/install.sh | sh
   ```
 
-- An account for the agent, which does the thinking. Claude Code is the one Moonwalk is made and tested with. It needs a paid Claude plan (Pro, Max, Ultra, Team or Enterprise) or a Claude Console account with credit; the free plan is not enough. What Moonwalk does counts towards the limits or the bill of that account. Section 6 has the other agents.
-
-## 2. Build and open Moonwalk
+Then:
 
 ```
 git clone https://github.com/illegalcall/moonwalk.git
@@ -119,13 +137,14 @@ The model has to work with a context of at least 16,384 tokens; Moonwalk asks fo
 | You see | Do this |
 |---|---|
 | `unable to find utility "actool"` while building | Install Xcode, then run `sudo xcode-select -s /Applications/Xcode.app` |
-| "uv is not installed" | Do the uv step in section 1, then click "Try again" |
+| "“moonwalk” Not Opened" | Do steps 3 to 6 of section 2 |
+| "uv is not installed" | Only if you built it yourself: do the uv step in section 2, then click "Try again" |
 | "No internet connection" | Moonwalk goes on by itself when the connection is back |
 | "Could not get the parts moonwalk needs" | Click "Try again". If it stays, look at `server.log`, see the last line |
 | Claude stays "Not installed" or "Not signed in" | Do the steps of section 4 one at a time and read what Terminal says |
 | An agent "is at its limit" | Wait until the time it names, or choose another agent |
 | "runs with a context of … tokens" | Load the local model with a context of 16,384 or more |
-| A permission is on, but Moonwalk says it is missing | Quit Moonwalk, run `tccutil reset All local.moonwalk.app`, open it and allow again. This happens after a new build without the certificate |
+| A permission is on, but Moonwalk says it is missing | Quit Moonwalk, run `tccutil reset All local.moonwalk.app`, open it and allow again. This happens after a new build without the certificate, and it can happen after a new download or when you change between your own build and the download |
 | Control+Space does nothing | Another app may use it. Settings, under Talking, shows the keys in use |
 | Anything else | The logs are in `~/Library/Logs/moonwalk` and `~/Library/Application Support/moonwalk/server.log`. They can contain your requests, so read them before you send them to anybody |
 
