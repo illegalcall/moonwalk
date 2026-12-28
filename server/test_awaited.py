@@ -74,6 +74,7 @@ def test_a_button_with_a_new_label_does_not_end_it(monkeypatch, tmp_path):
 
 
 def test_it_goes_on_while_the_page_still_changes(monkeypatch, tmp_path):
+    monkeypatch.setattr(claude_cli, "LOADED_STILL_S", 1)
     more = [(0.2, new(f"Row {i}", f"e{91 + i}", (5, 520 + 20 * i, 80, 20))) for i in range(8)]
     assert not play(monkeypatch, tmp_path, [CLICK, WAIT], (0.1, new("Anna")), *more)[0]
 

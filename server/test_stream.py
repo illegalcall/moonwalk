@@ -132,7 +132,7 @@ def partials(monkeypatch, replies, text="write a reply", **client):
 
 def test_reply_text_is_sent_while_it_streams(monkeypatch):
     head = '{"done":true,"outcome":"observed","message":"'
-    s, out = partials(monkeypatch, [[[head + "Two", 0.02], [" tabs", 0.1], [" are", 0.02], [' open."}', 0]]])
+    s, out = partials(monkeypatch, [[[head + "Two", 0.02], [" tabs", 0.4], [" are", 0.4], [' open."}', 0]]])
     assert out[-1] == ("agent.message", "Two tabs are open.") and s.reply["type"] == "agent.message"
     # The pauses last longer on a busy Mac, so the texts can differ, but never come closer together than PARTIAL_S.
     texts = [text for _, text in out[:-1]]

@@ -1,6 +1,7 @@
 """claude-cli adapter against a fake CLI process. MOONWALK_REAL_CLAUDE=1 also runs the real CLI."""
 import asyncio
 import json
+import selectors
 import sys
 import time
 
@@ -118,6 +119,14 @@ def no_settle(monkeypatch):
 
 
 def test_settle(monkeypatch, tmp_path):
+    # A clock that only waiting moves, so a busy Mac changes nothing.
+    now = [time.monotonic()]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+
+    class Waits(selectors.DefaultSelector):
+        def select(self, timeout=None):
+            now[0] += timeout or 0
+            return super().select(0)
     monkeypatch.setattr(claude_cli, "SETTLE_MAX_S", 1.5)
     replies = ['{"action":"key","keys":["cmd","n"]}', '{"action":"type","text":"a"}', '{"action":"type","text":"b"}',
                '{"action":"type","text":"c"}', '{"action":"wait","ms":1}', '{"done":true,"message":"ok"}']
@@ -156,7 +165,7 @@ def test_settle(monkeypatch, tmp_path):
             command = claude_cli.parse_action(claude_cli._reply(reply))
             await s.run_command(command, s.frame)
             await s.model.settle(command)
-    asyncio.run(scenario())
+    asyncio.run(scenario(), loop_factory=lambda: asyncio.SelectorEventLoop(Waits()))
     first, second, third, fourth, fifth = s.model.settles
     assert 150 <= first < 250 and 500 <= second < 600 and 1500 <= third < 1600, s.model.settles
     assert 150 <= fourth < 250 and 150 <= fifth < 250, s.model.settles

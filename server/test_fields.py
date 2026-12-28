@@ -340,10 +340,10 @@ def test_after_a_quiet_moment_a_press_waits_again(monkeypatch, tmp_path):
 def test_a_long_correction_holds_the_press_past_the_limit(monkeypatch, tmp_path, half):
     async def said(s, form):
         s.stt.hearing, s.stt.partial_text = True, HALF
-        await asyncio.sleep(1.2)
+        await asyncio.sleep(2.1)
         assert form.pressed == [] and not s.heard_lately and not s.model.changed, "the first words decide only about the press"
         await correction(s, form)
-    form, _ = talk(monkeypatch, tmp_path, said, "change", limit=0.6, half=half)
+    form, _ = talk(monkeypatch, tmp_path, said, "change", limit=1.5, half=half)
     assert form.pressed == [PUNE]
 
 
@@ -438,10 +438,10 @@ def test_the_first_words_are_judged_only_with_a_process_to_spare_and_enough_of_t
 def test_after_the_verdict_on_all_the_words_the_usual_limit_counts_again(monkeypatch, tmp_path):
     async def said(s, form):
         s.stt.hearing, s.stt.partial_text = True, HALF
-        await asyncio.sleep(1)
+        await asyncio.sleep(2)
         s.on_final("No, the town is Pune.")  # the others talk on
-    form, at = talk(monkeypatch, tmp_path, said, "no", limit=0.6, half="change")
-    assert form.pressed == [ASHA] and 1.2 <= at["pressed"] - at["filled"] < 3
+    form, at = talk(monkeypatch, tmp_path, said, "no", limit=1.5, half="change")
+    assert form.pressed == [ASHA] and 2.2 <= at["pressed"] - at["filled"] < 5
 
 
 def test_typed_words_hold_a_press_without_a_microphone_too(monkeypatch, tmp_path):

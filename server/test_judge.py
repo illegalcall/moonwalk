@@ -756,18 +756,18 @@ def test_words_that_break_off_show_nothing_and_join_the_next(monkeypatch, tmp_pa
 
 
 def test_words_that_break_off_are_asked_about_once_when_nothing_follows(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "MORE_S", 0.4)
+    monkeypatch.setattr(server, "MORE_S", 1.5)
     s, log = listening(monkeypatch, tmp_path, [BROKEN_OFF, DONE], {})
 
     async def scenario():
         s.model.start()
         s.on_final("The shelf by the, uh")
         await s.model_task
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.8)
         s.on_partial("Uh")  # still thinking
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(1)
         assert not sent(s, "agent.message") and sent(s, "agent.status")[-1]["phase"] == "listening"
-        await asyncio.sleep(0.6)
+        await asyncio.sleep(1)
         assert [m["text"] for m in sent(s, "agent.message")] == ["What is wrong with the lamp?"]
         await s.model.close()
     asyncio.run(asyncio.wait_for(scenario(), 10))
