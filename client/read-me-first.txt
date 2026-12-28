@@ -1,12 +1,23 @@
-moonwalk sees your screen and uses your Mac for you when you talk or type to it.
+moonwalk sees your screen and uses your Mac for you when you talk or type to it. It acts without asking first.
 
-You need: a Mac with Apple silicon (M1 or newer), macOS 26 or newer, 1 GB of free space, and Claude Code, signed in (claude.com/claude-code).
+You need: a Mac with Apple silicon (M1 or newer), macOS 26 or newer, 1 GB of free space, and an account for the AI agent, such as Claude Code with a paid Claude plan or a Console account.
+
 Install: drag moonwalk onto Applications and open it there.
-First opening: macOS blocks it, because the app is not registered with Apple. Click Done. Open System Settings > Privacy & Security, scroll down, click Open Anyway.
-First start: it downloads about 70 MB, and about 390 MB more when you turn on talking. That takes a few minutes to half an hour, depending on your connection.
+
+First opening: the app is not registered with Apple, so Apple has not checked it for malware, and macOS blocks it.
+1. macOS says "moonwalk" Not Opened. Click Done.
+2. Open System Settings > Privacy & Security and scroll down to Security.
+3. Click Open Anyway. The button is there for about an hour; if it is gone, open moonwalk again.
+4. Confirm that you want to open it and enter your Mac password.
+Do this only if the file came from github.com/illegalcall/moonwalk.
+
+First start: a window leads you through the permissions and the agent. moonwalk downloads about 70 MB, and about 390 MB more when you turn on talking.
 Permissions: Accessibility (to click and type), Screen Recording (to see), Input Monitoring (to pause while you type, and for Escape), Microphone (only if you talk to it).
+
 Talk: hold the right Option key, or click the mic button. Type: Command+Shift+J.
 Stop: press Escape, or say stop.
-Pictures of your screen go to your own Claude account.
-moonwalk acts without asking first.
+Pictures of your screen and your requests go to your own AI account.
+
+New version: moonwalk does not update itself. Quit it, download it again and replace it in Applications. macOS blocks the new version once too, and it can ask for the permissions again.
 Remove: quit it, move it to the Trash, then delete the folder moonwalk in Library/Application Support and in Library/Logs of your home folder.
+More: github.com/illegalcall/moonwalk
