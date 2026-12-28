@@ -98,23 +98,22 @@ import Testing
 
 @MainActor @Test func aFieldThatShowsTheTextLateGetsASecondAndAStopEndsTheWait() {
     let view = textView()
-    var due: CFTimeInterval?, sent = 0, stopped = false
-    func typed(after delay: CFTimeInterval) -> (ok: Bool, seconds: CFTimeInterval) {
+    var due: CFTimeInterval?, sent = 0, stopped = false, readsAfterStop = 0
+    func typed(after delay: CFTimeInterval) -> Bool {
         let t = CACurrentMediaTime()
-        let ok = type("late", allowed: { !stopped }, byKeyCode: false, sendUnicode: { _ in
+        return type("late", allowed: { !stopped }, byKeyCode: false, sendUnicode: { _ in
             sent += 1
             due = CACurrentMediaTime() + delay
             return true
         }, pause: {}, readField: {
             if let d = due, CACurrentMediaTime() >= d { _ = deliver("late", to: view); due = nil }
+            if stopped { readsAfterStop += 1 }
             if sent == 2, CACurrentMediaTime() >= t + 0.2 { stopped = true }
             return TypingField(value: view.string, selection: view.selectedRange())
         })
-        return (ok, CACurrentMediaTime() - t)
     }
-    #expect(typed(after: 0.3).ok && sent == 1 && view.string == "late")
-    let second = typed(after: 9)
-    #expect(!second.ok && second.seconds < 0.6 && sent == 2 && view.string == "late", "\(second)")
+    #expect(typed(after: 0.3) && sent == 1 && view.string == "late")
+    #expect(!typed(after: 9) && stopped && readsAfterStop <= 20 && sent == 2 && view.string == "late", "\(readsAfterStop) reads after the stop")
 }
 
 @MainActor @Test func delayedSuffixArrivesBeforePartialChunkRecovery() {

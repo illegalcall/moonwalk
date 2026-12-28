@@ -99,6 +99,28 @@ final class ArtifactFiles: URLProtocol {
     }
 }
 
+/// Notes each link and file chooser that a page asks the app for, with its time and whether a click still allowed it.
+private final class Asks: NSObject, WKNavigationDelegate, WKUIDelegate {
+    private let app: NSObject
+    private unowned let web: ArtifactWebView.Page
+    private(set) var all: [String] = []
+
+    init(of web: ArtifactWebView.Page) {
+        (app, self.web) = (web.uiDelegate as! NSObject, web)
+        super.init()
+        (web.navigationDelegate, web.uiDelegate) = (self, self)
+    }
+
+    override func responds(to s: ObjectiveC.Selector!) -> Bool { super.responds(to: s) || app.responds(to: s) }
+    override func forwardingTarget(for s: ObjectiveC.Selector!) -> Any? {
+        let name = "\(s!)"
+        for what in ["decidePolicyForNavigationAction", "runOpenPanel"] where name.contains(what) {
+            all.append(String(format: "%@ at %.3f %@", what, CACurrentMediaTime(), web.inUse ? "allowed" : "refused"))
+        }
+        return app
+    }
+}
+
 private func bitmap(_ i: NSImage) -> NSBitmapImageRep? { i.tiffRepresentation.flatMap(NSBitmapImageRep.init) }
 
 /// Whether the picture has more than one colour.
@@ -296,34 +318,34 @@ fetch('http://127.0.0.1:PORT/x').then(() => out('fetch', 'loaded'), () => out('f
         #expect(try await pane.js("alert('Done'); confirm('Sure?') + prompt('Name?', 'x')") == "trueAda")
         #expect(asked == ["Done", "Sure?", "Name?"] && more == [false, true, true])
 
-        func click(_ id: String) async throws {
-            _ = try await pane.js("document.getElementById('\(id)').click(); ''")
-            try await Task.sleep(for: .milliseconds(300))
+        let asks = Asks(of: web)
+        /// Runs the script and waits until the app has judged the `n` things that the page asks for with it.
+        func run(_ script: String, asks n: Int = 1) async throws {
+            let before = asks.all.count
+            _ = try await pane.js(script + "; ''")
+            #expect(await until { asks.all.count >= before + n }, "\(script): \(asks.all)")
+            try await Task.sleep(for: .milliseconds(20))
         }
+        func click(_ id: String) async throws { try await run("document.getElementById('\(id)').click()") }
         // Without a click of the user nothing leaves the page.
         web.used = -.infinity
         for id in ["file", "data", "mail", "tab"] { try await click(id) }
-        // Once the message is answered, the link before it was refused. Later it would use up the permission below.
-        _ = try await pane.js("window.open('https://example.org/'); alert('Refused'); ''")
-        #expect(opened.isEmpty && names.isEmpty && chosen == 0)
+        try await run("window.open('https://example.org/')")
+        #expect(opened.isEmpty && names.isEmpty && chosen == 0, "\(asks.all)")
 
         #expect(pane.window.contentView?.hitTest(CGPoint(x: 300, y: 100)) === web)  // clicks reach it itself
         web.used = CACurrentMediaTime() + 60
         for id in ["file", "nowhere"] { try await click(id) }
-        #expect(await until { chosen == 1 })
         try await click("mail")
-        #expect(await until { opened.count == 1 })
         web.used = CACurrentMediaTime() + 60
         try await click("tab")
-        #expect(await until { opened.count == 2 })
         // One click, one link. An answered question counts as a click.
         web.used = CACurrentMediaTime()
-        _ = try await pane.js("for (let i = 0; i < 5; i++) window.open('https://example.org/'); ''")
-        #expect(await until { opened.count == 3 })
+        try await run("for (let i = 0; i < 5; i++) window.open('https://example.org/')", asks: 5)
         #expect(!web.inUse)
         _ = try await pane.js("alert('Ready'); ''")
         #expect(web.inUse)
-        #expect(opened == ["mailto:a@example.com", "https://example.com/", "https://example.org/"] && chosen == 1, "\(opened) \(chosen)")
+        #expect(opened == ["mailto:a@example.com", "https://example.com/", "https://example.org/"] && chosen == 1, "\(opened) \(chosen) \(asks.all)")
         for (id, text) in [("data", "hi"), ("blob", "ho")] {
             try await click(id)
             #expect(await until { (try? String(contentsOf: saved, encoding: .utf8)) == text })

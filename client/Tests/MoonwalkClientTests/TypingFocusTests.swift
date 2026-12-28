@@ -701,7 +701,9 @@ private func restless(_ p: Page) {
     let post = p.s.post!
     p.s.post = { [s = p.s] action, allowed in
         if case .click = action {
-            for i in 0..<150 { s.q.asyncAfter(deadline: .now() + Double(i) * 0.02) { s.axActivity(); s.frames += 1; s.lastRealFrameAt = CACurrentMediaTime() } }
+            // The end counts as the last change from the start: a Mac that stands still a moment would look like a quiet page.
+            let end = CACurrentMediaTime() + 3
+            for i in 0..<150 { s.q.asyncAfter(deadline: .now() + Double(i) * 0.02) { s.axActivity(); s.frames += 1; (s.axAt, s.lastRealFrameAt) = (end, end) } }
         }
         return post(action, allowed)
     }

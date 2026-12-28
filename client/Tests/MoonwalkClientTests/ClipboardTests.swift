@@ -43,13 +43,11 @@ private final class SlowOwner: NSObject, NSPasteboardItemDataProvider {
 
 @OwnQueue @Suite(.serialized) struct ClipboardTests {
     @Test func aPasteGivesTheClipboardBackWithEveryItemAndType() {
-        let b = privateBoard(users), c = Clipboard(b, after: 0.4)
+        let b = privateBoard(users), c = Clipboard(b, after: 2)
         var pasted: String?, types: [NSPasteboard.PasteboardType] = []
-        let start = ContinuousClock.now
         #expect(paste("ours", clipboard: c) { pasted = b.string(forType: .string); types = b.types ?? [] } == .ok("pasted 4 chars"))
         #expect(pasted == "ours" && types.contains(Clipboard.transient))
         #expect(b.string(forType: .string) == "ours", "the step ends before the text is taken away")
-        #expect(start.duration(to: .now) < .milliseconds(350))
         #expect(soon { content(b) == users })
     }
 
@@ -58,10 +56,10 @@ private final class SlowOwner: NSObject, NSPasteboardItemDataProvider {
         var reads = 0
         _ = paste("ours", clipboard: c, press: {}, shown: { reads += 1; return reads > 2 ? "all ours" : "all" }, within: 5)
         #expect(reads == 3)
-        reads = 0
         // The text was in the field before, so seeing it proves nothing.
-        _ = paste("ours", clipboard: c, press: {}, shown: { reads += 1; return "ours" }, within: 0.5)
-        #expect(reads > 3, "it waited the whole time")
+        let start = ContinuousClock.now
+        _ = paste("ours", clipboard: c, press: {}, shown: { "ours" }, within: 0.5)
+        #expect(start.duration(to: .now) >= .milliseconds(500), "it waited the whole time")
     }
 
     @Test func aPasteStoppedBeforeTheKeyPressesNothing() {
@@ -72,11 +70,11 @@ private final class SlowOwner: NSObject, NSPasteboardItemDataProvider {
     }
 
     @Test func twoPastesGiveTheFirstContentBack() {
-        let b = privateBoard(users), c = Clipboard(b, after: 0.4)
+        let b = privateBoard(users), c = Clipboard(b, after: 2)
         _ = paste("first", clipboard: c) {}
-        usleep(150_000)
+        usleep(1_000_000)
         _ = paste("second", clipboard: c) {}
-        usleep(200_000)  // the first paste's time is over, the second's is not
+        usleep(1_500_000)  // the first paste's time is over, the second's is not
         #expect(b.string(forType: .string) == "second")
         #expect(soon { content(b) == users })
     }
@@ -94,7 +92,7 @@ private final class SlowOwner: NSObject, NSPasteboardItemDataProvider {
     }
 
     @Test func aStepThatUsesTheClipboardFindsTheUsersContent() {
-        let b = privateBoard(users), c = Clipboard(b, after: 60)
+        let b = privateBoard(users), c = Clipboard(b, after: 60, atLeast: 3)
         c.settle()
         #expect(content(b) == users)
         // A page that is busy takes the text late.

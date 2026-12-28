@@ -168,6 +168,7 @@ import Testing
             }
             defer { window.makeFirstResponder(nil) }
             return (window.firstResponder as? NSAccessibilityProtocol)?.accessibilitySelectedText()
+                ?? ($0 as? NSTextField).flatMap { $0.isSelectable ? $0.stringValue : nil }
         }
     }
     func selectable() -> Bool { ["It asks 31 for a kilo", "long enough to wrap", "The price holds."].allSatisfy { t in selected().contains { $0.contains(t) } } }

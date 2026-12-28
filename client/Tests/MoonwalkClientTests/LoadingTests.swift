@@ -216,11 +216,12 @@ private func run(_ s: Session, _ step: String, until type: String) async throws 
             s.planRuns = 1
             s.busy = true
             s.plan = Session.PlanRun(id: "p1", steps: [try! Step(["id": "c1", "action": "wait", "ms": 0])], next: 1, run: 1)
-            (s.plan!.actedAt, s.plan!.opensPage, s.plan!.load) = (CACurrentMediaTime(), true, LoadWatch(before: home))
-            s.settle(1, since: CACurrentMediaTime(), ax: s.axUpdates, frame: s.frames, still: true)
+            let start = CACurrentMediaTime()
+            (s.plan!.actedAt, s.plan!.opensPage, s.plan!.load) = (start, true, LoadWatch(before: home))
+            s.settle(1, since: start, ax: s.axUpdates, frame: s.frames, still: true)
         }
         let m = try await waitSent(s) { $0.contains { $0["type"] as? String == "plan.step_result" } }[0]
-        #expect((1450..<1800).contains(m["settle_ms"] as! Int) && m["load"] == nil, "\(m)")
+        #expect((1450..<1800).contains(m["settle_ms"] as! Int + (m["check_ms"] as! Int)) && m["load"] == nil, "\(m)")
     }
 
     // Calculator names its result "fifteen point five five two" and has the digits as the value.

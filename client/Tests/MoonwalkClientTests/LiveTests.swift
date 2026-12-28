@@ -411,9 +411,11 @@ private final class Unseen: NSWindow {
 @MainActor private final class Page {
     let live = Live()
     var steps: [Command] = [], letGo: [Bool] = [], told: [String] = [], ended: Ended?
+    /// What a loop says once its page has had its turn.
+    var verdict = ""
 
     init(_ html: String, uses: [String] = [], steps: [String] = [], size: CGSize = page, corner: CGPoint = .zero, screen: CGRect = shown, change: (Live) -> Void = { _ in }) async throws {
-        (live.shows, live.senses) = (false, false)
+        (live.shows, live.senses, live.patience) = (false, false, 120)
         change(live)
         live.onStep = { [unowned self] in self.steps.append($0) }
         live.onRelease = { [unowned self] in letGo.append($0) }
@@ -441,7 +443,7 @@ private final class Unseen: NSWindow {
     func js(_ code: String) async throws -> Any? { try await live.view?.evaluateJavaScript(code) }
 
     func until(_ done: () -> Bool) async throws {
-        for _ in 0..<1500 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<6000 where !done() { try await Task.sleep(for: .milliseconds(10)) }
         #expect(done())
     }
 }
@@ -566,16 +568,23 @@ private final class Unseen: NSWindow {
     let look = marked.first.map { "{pic:'\(claudesPicture(marked, outer: outer))',box:[\($0.x * 5 / 2),\($0.y * 5 / 2),100,100],at:[0,0]}" } ?? "{color:[200,200,200],size:[100,100]}"
     let order = "{look:\(look),in:[0,0,1000,500],screen:[0,0,1000,500],do:'click',\(more)}"
     var things = things
-    let p = try await Page(script.replacingOccurrences(of: "/*ORDER*/null", with: order), steps: ["click", "move"])
+    // The page's log comes 300 ms late, and not at all when the page ends before.
+    let p = try await Page(script.replacingOccurrences(of: "/*ORDER*/null", with: order)
+        .replacingOccurrences(of: "page.log(`your page", with: "page.log(window.verdict = `your page"), steps: ["click", "move"])
     var log = ""
     p.live.onStep = { p.steps.append($0); steps(&things, $0) }
     p.live.onLog = { log = $0 }
     let window = Unseen(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: .borderless, backing: .buffered, defer: true)
     window.isReleasedWhenClosed = false
     window.contentView!.addSubview(try #require(p.live.view))
-    let start = CACurrentMediaTime()
-    for _ in 0..<400 where p.live.state.on && p.told.isEmpty && !done(log) {
-        p.live.look(squares(things), at: 1 + (CACurrentMediaTime() - start) * faster)
+    var at = 1.0, before = CACurrentMediaTime()
+    for _ in 0..<400 where p.live.state.on && p.told.isEmpty && p.verdict.isEmpty && !done(log) {
+        // A faster clock moves on with each picture that the page has taken, so that a slow Mac only takes longer. The page
+        // counts real time while no picture comes, so the clock is never slower than that.
+        let now = CACurrentMediaTime()
+        (at, before) = (at + max(faster > 1 ? 0.016 * faster : 0, now - before), now)
+        p.live.look(squares(things), at: at)
+        if faster > 1 { p.verdict = try await p.js("window.verdict") as? String ?? "" }
         try await Task.sleep(for: .milliseconds(16))
     }
     p.live.end("stopped")
@@ -694,19 +703,17 @@ private func written(_ lines: [(String, x: Int, y: Int)]) -> CVPixelBuffer {
     // The loop's step does nothing for a thing on the left; a click brings it to the right.
     let rule = "do:[{when:'x<500',step:{action:'move',x:1,y:1},every:1000}]"
     for (page, wins) in [("page.act({action:'click',x:5,y:5})", true), ("page.act({action:'move',x:5,y:5})", false)] {
-        var log = ""
-        let p = try await loop("\(rule),page:\"<script>\(page)<\\/script>\"", [(40, 40, 200)], faster: 4, until: { log = $0; return $0.contains("your page reached") }) { things, c in
+        let p = try await loop("\(rule),page:\"<script>\(page)<\\/script>\"", [(40, 40, 200)], faster: 4) { things, c in
             if c.action == "click" { things[0].x = 300 }
         }
-        #expect(log.contains(wins ? "the page goes on" : "the loop goes on"), "\(log) \(p.told)")
+        #expect(p.verdict.contains(wins ? "the page goes on" : "the loop goes on"), "\(p.verdict) \(p.told)")
     }
 }
 
 @MainActor @Test func aPageThatDoesNotFollowLosesItsTurnAfterASecond() async throws {
-    var log = ""
-    let page = "let t0;page.on('screen',s=>{t0||=s.t;if(s.t-t0>2500)page.act({action:'click',x:5,y:5})})"
-    let p = try await loop("do:'move',page:\"<script>\(page)<\\/script>\"", [(40, 40, 200)], faster: 4, until: { log = $0; return $0.contains("your page reached") }) { _, _ in }
-    #expect(log.contains("the loop goes on") && !p.steps.contains { $0.action == "click" }, "\(log) \(p.told)")
+    let page = "let t0;page.on('screen',s=>{t0||=s.t;if(s.t-t0>4500)page.act({action:'click',x:5,y:5})})"
+    let p = try await loop("do:'move',page:\"<script>\(page)<\\/script>\"", [(40, 40, 200)], faster: 4) { _, _ in }
+    #expect(p.verdict.contains("the loop goes on") && !p.steps.contains { $0.action == "click" }, "\(p.verdict) \(p.told)")
 }
 
 @MainActor @Test func aLoopAsksWhenThingsThatLookDifferentFit() async throws {
