@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 import annotate
 import artifacts
+import clock
 import fastpath
 import live
 import short
@@ -73,7 +74,7 @@ LONG_REPLIES = ("create_artifact",)
 MAX_PASTE = 512 * 1024  # bytes the client puts on the clipboard for clipboard_paste
 ARTIFACT_TIMEOUT_S = 180  # and streams for longer than CALL_TIMEOUT_S
 DRAWING = ("annotate", "clear_overlay", "say")
-SETUP_STEPS = ("open_app", "switch_screen")  # a plan of only these never ends the task, however it says "finish"
+SETUP_STEPS = ("open_app", "switch_screen", "history")  # a plan of only these never ends the task, however it says "finish"
 # The screenshot for these, for canvas and sparse-AX windows, for instructions that point at something small, and after
 # an action that missed, carries the coordinate grid (draw_grid).
 SHARP = re.compile(r"\b(drag|resize|divider|splitter|sidebar|border|edge|widen|narrow|pane|draw|sketch|paint|diagram|"
@@ -174,7 +175,9 @@ def handover_text(log, before=""):
             if e.get("reply"):
                 lines.append(f"  you: {' '.join(e['reply'].split())}")
             where = " / ".join(x for x in (e.get("app"), e.get("window")) if x)
-            lines[task["at"]] = f"Request: {json.dumps(task['instruction'])}" + (f" (in {where})" if where else "")
+            task["said"] = task.get("said") or e.get("at")
+            lines[task["at"]] = f"Request: {json.dumps(task['instruction'])}" + (f" (in {where})" if where else "") + (
+                f", {clock.day(task['said'])}" if task["said"] else "")
         elif kind == "end":
             if task is not None:
                 lines.append(f"  ended: {' '.join(str(e.get('said') or 'no reply').split())}")
@@ -236,6 +239,10 @@ else needs a tap, without hold_ms. To do something during a hold, give both step
 set, wait that long; a sign of its end that you only guess may never come. To wait for anything else, use "when"
 {"action":"say","text":"3.0 bar"} tells the user something while the task goes on. Only for what they asked to be told along \
 the way (every ten seconds, each time it happens, before you start), as soon as you know it. Your last answer still goes in "message"
+{"action":"history","words":"dentist","from":"2026-12-25","to":"2026-12-26 18:00"} looks up what the user said to you earlier and \
+what you replied, each with its time and how long ago it was; leave out what you do not need. Only when \
+the user asks what they or you said to each other and this conversation does not show it, never for something they tell you, and not \
+for what they did or have, which stands in their apps. Leave out finish
 {"action":"watch","ms":1200,"frames":6} records what moves or changes by itself: 2 to 12 pictures, evenly spaced over \
 up to 10000 ms, each with its exact time, all on your next turn. Optional "region":[x,y,w,h] makes \
 them sharper
@@ -330,6 +337,20 @@ want, or when none is certain ask for the closest by name ("Did you mean ...?"),
 by one spell a name, often with one of them misheard or missing. While your question or their request is still open, words \
 that make no sense but could be another try at the same thing get such a question too, never "not an instruction"; talk \
 that has nothing to do with it still is "not an instruction", also when part of it sounds like a name.
+
+The line "Now" gives the date and time of a turn, and how long ago the user's and your last message were. Say how much time has \
+passed since something else, or when it will be over, from the times of those turns; when it has to be exact, the "history" step \
+gives how long ago. Never ask the user for the time or look for a clock on the screen.
+
+When the user wants to be told something, or wants something done, at a time or after a while, or agrees to it, add "remind" to your \
+last reply, before "message": {"done":true,"outcome":"observed","remind":{"about":"take the bread out","in_min":30},"message":"I'll \
+tell you at {time}."}, or "at":"2026-12-26 17:00" for a clock time. "in_min" counts from the instruction; to count from an \
+earlier message, add its time as "from":"2026-12-26 14:05". {time} stays as it is: the clock time is filled in there, with \
+its day when that is not today. "about" is what to tell them or to do then. At that time you get a turn for it, so for a minute or \
+more never use "wait" or at_ms, a clock app or a page of your own. Only for an alarm, a timer or a calendar entry use the app for it. The line "Agreed" lists all you still have to tell or do: \
+"remind":{"id":3,"in_min":20} changes one, {"id":3,"drop":true} drops it, a list does several. "every_min":60 makes it come again and again. Without "remind" nothing is kept, \
+changed or dropped, so never say that it was. When they only tell you that something runs, takes a while or is at a time, keep \
+nothing: offer it at most.
 
 Keep going until what the user wants is reached or nothing is left to try. When a step fails, the screen is hard to \
 read or a result is worse than hoped, try another way instead of ending. Never ask the user to press, type or start \
@@ -623,6 +644,11 @@ def parse_action(obj):
         if not isinstance(obj.get("artifact"), str) or not obj["artifact"]:
             raise ValueError("open_artifact needs the artifact's id")
         return {"action": action, "artifact": obj["artifact"]}
+    if action == "history":
+        if not isinstance(obj.get("words", ""), str):
+            raise ValueError("the words of history must be a text")
+        return {"action": action, "words": obj.get("words", ""), "from": clock.parse(obj["from"]) if obj.get("from") else 0,
+                "to": clock.parse(obj["to"], end=True) if obj.get("to") else math.inf}
     if action == "say":
         if not isinstance(obj.get("text"), str) or not obj["text"].strip():
             raise ValueError("say needs a text")
@@ -900,6 +926,7 @@ class ClaudeCLI(LocalVoice):
         self.unsent = None  # the handover in the turn that was built last, until that turn is sent
         self.turn_meta = None  # what turn() built, logged by start_call
         self.note = None  # what the last reply asks to keep or correct, until the user gets that reply
+        self.remind = None  # the same for agreed times
         self.used = set()  # the numbers of the notes the replies to this instruction used
         self.compact_task = self.warm_task = None
         self.copy = None  # a shorter conversation compact() built, until take_copy() switches to it
@@ -1373,7 +1400,7 @@ class ClaudeCLI(LocalVoice):
         try:
             summary = await self.ask(await proc, [{"type": "text", "text": (
                 "Summarize these earlier requests in plain text for whoever continues the work. Keep what the user asked "
-                "in their own words, any preference or fact they stated, what was done and how it ended. Leave out what a note "
+                "in their own words, the day and time of it, any preference or fact they stated, what was done and how it ended. Leave out what a note "
                 "said that they removed. No JSON." + facts + "\n\n"
                 + "\n".join(lines))}], "summary")
         finally:
@@ -1624,7 +1651,7 @@ class ClaudeCLI(LocalVoice):
                 reply = _reply(entry["reply"])
             except ValueError:
                 reply = {}
-            self.note, used = reply.get("note"), reply.get("used")
+            self.note, self.remind, used = reply.get("note"), reply.get("remind"), reply.get("used")
             self.used |= {i for i in used if type(i) is int} if isinstance(used, list) else set()
         self.last_call_at, self.can_resume = time.monotonic(), True
         if self.persist and (p := self.current()):
@@ -2013,6 +2040,9 @@ class ClaudeCLI(LocalVoice):
                 self.history_note = local_note
         meta = {"kind": {PRIME: "prime", WARM: "warm"}.get(instruction, "turn"), "instruction": instruction, "last": last,
                 "app": app, "window": win}
+        if not self.quiet:
+            text += s.clock_line() + "\n"
+            meta["at"] = s.said_at or time.time()
         if self.persist and not self.quiet and hasattr(s, "take_job_notes") and (jobs := s.take_job_notes()):
             text = "".join(f"Done in parallel since your last turn: {json.dumps(i)} ({st}): {said}\n" for i, st, said in jobs) + text
             self.log += [{"kind": "job", "instruction": i, "state": st, "said": said} for i, st, said in jobs]
@@ -2163,7 +2193,7 @@ class ClaudeCLI(LocalVoice):
         t0 = time.monotonic()
         received = self.s.instructed_at if 0 <= t0 - self.s.instructed_at < 5 else t0
         marks = self.marks = {"received": received, "start": t0}
-        self.note, self.used = None, set()
+        self.note, self.remind, self.used = None, None, set()
         self.calls0, log0 = len(self.calls), len(self.log)
         if self.s.active_goal != instruction or not self.s.active_started_at:
             self.s.reset_active(goal=instruction, mode="plan")
@@ -2298,12 +2328,13 @@ class ClaudeCLI(LocalVoice):
             self.invalidate_completion()
             text, points, choices = "stopped: user takeover", None, None
         else:
+            text = self.s.agree(self.remind, text) if self.remind else text
             items = self.s.planner_note(self.note)
             if note := memory.told(items):
                 body = "" if text == "done" else text
                 text = f"{body}\n{note}".strip()
             items = items + self.s.used_notes(self.used - {i.get("id") for i in items})
-        self.note, self.used = None, set()
+        self.note, self.remind, self.used = None, None, set()
         self.said = memory.without_old(text, items)
         phase = "takeover" if text.startswith("stopped: user takeover") else "done"
         self.s.emit_status(phase, text)
@@ -2340,7 +2371,12 @@ class ClaudeCLI(LocalVoice):
         its next answer goes to the user as it is."""
         if self.doubted or not self.budget_left():
             return None
-        if not self.acted_steps and outcome not in ("observed", "unable"):
+        try:
+            if self.remind:
+                self.s.agreed_times(self.remind)
+        except ValueError as e:
+            return f'"remind" was not carried out: {e}'
+        if not self.acted_steps and not self.remind and outcome not in ("observed", "unable"):
             return ('you replied done, but no step ran for this instruction. Carry it out now, or reply done with outcome '
                     '"observed" or "unable" and what the user should know')
         if (edit := self.pending_edit()) and edit != self.told_edit:
@@ -2361,7 +2397,7 @@ class ClaudeCLI(LocalVoice):
         if self.ran is None:
             return
         # Annotations and times fit only this screen, and an artifact is made once.
-        if isinstance(step.get("to_target"), str) or time_key(step) or step["action"] in ("annotate", "create_artifact", "open_artifact", "say", "watch", "when", "live"):
+        if isinstance(step.get("to_target"), str) or time_key(step) or step["action"] in ("annotate", "create_artifact", "open_artifact", "say", "history", "watch", "when", "live"):
             self.ran = None
             return
         t = step.get("target")
@@ -2786,7 +2822,7 @@ class ClaudeCLI(LocalVoice):
                     # These change nothing: what arrived while one ran is still news of the step before.
                     # An answer has settled when its step ends.
                     if (last_step := p_sent[-1]["action"]) not in ("wait", "screenshot", *DRAWING) and p_sent[-1].get("seen") != "answer":
-                        observation = (s.frame, s.ax_version) if last_step not in ("create_artifact", "open_artifact", "read_text", "live") else None
+                        observation = (s.frame, s.ax_version) if last_step not in ("create_artifact", "open_artifact", "read_text", "history", "live") else None
                     s.emit_status("acting", f"Done: {shown[-1]['label']}")
                 return True
 
@@ -2809,7 +2845,7 @@ class ClaudeCLI(LocalVoice):
                     continue
                 if isinstance(raw, tuple):  # reply text; anything queued behind it is newer text or the end
                     key, fields, text, *points = raw
-                    if queue.empty() and time.monotonic() - partial_at >= PARTIAL_S and not s.takeover.is_set() \
+                    if queue.empty() and time.monotonic() - partial_at >= PARTIAL_S and not s.takeover.is_set() and not fields.get("remind") \
                             and is_final(key, fields) and not NO_INSTRUCTION.startswith(text.strip(" .").lower()):
                         partial_at = time.monotonic()
                         s.send({"type": "agent.message.partial", "text": text, **({"points": points[0]} if points else {})})

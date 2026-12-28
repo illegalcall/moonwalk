@@ -826,11 +826,16 @@ class Telemetry:
         }
 
     def list_requests(self, limit=50, offset=0, q="", model="", status="", source="",
-                      time_range="all", session_id=None):
+                      time_range="all", session_id=None, talk=None):
+        """`talk`: (from, to), only what the user said to moonwalk in that time, without other speech it heard."""
         limit = max(1, min(500, int(limit)))
         offset = max(0, int(offset))
         where, params = _range_clause("started_at", time_range, session_id)
         clauses = [where]
+        if talk:
+            clauses.append("started_at >= ? AND started_at < ? AND source NOT IN ('watch', 'live') "
+                           "AND NOT (status = 'done' AND reply = '') AND reply NOT LIKE 'not an instruction%'")
+            params.extend(talk)
         if q:
             pat = f"%{_like_escape(q)}%"
             clauses.append(

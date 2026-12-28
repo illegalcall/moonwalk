@@ -53,7 +53,7 @@ def test_positions_of_every_kind_become_points():
 
 def test_every_number_the_prompt_shows_is_known_as_a_position_or_not():
     """A field that is new in the prompt fails here until View.points turns it into points or it is listed as no position."""
-    no_position = {"timeout_ms", "at_ms", "every", "count", "hold_ms", "ms", "frames", "from", "id"}  # {"from":0} is a time, "from":[x,y] a place
+    no_position = {"timeout_ms", "at_ms", "every", "count", "hold_ms", "ms", "frames", "from", "id", "in_min", "every_min"}  # {"from":0} is a time, "from":[x,y] a place
     shown = re.findall(r'"(\w+)":? ?(\[\[|\[[xywh\d][xywh\d., ]*\]|-?\d+(?=[,}\]]))', PLAN_PROMPT.replace('"name" [x,y,w,h]', ""))
     assert {"x", "y", "to_x", "to_y", "dx", "dy", "region", "target", "frame", "from", "points"} <= {key for key, _ in shown}
     v = View(100, -50, 2, 3)

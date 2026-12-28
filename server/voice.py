@@ -147,6 +147,11 @@ def command(text):
     return "stop_task" if said in spoken(STOP_TASK) else None
 
 
+def cancels(text):
+    """Whether a "stop_task" can also take back something agreed: "cancel that", but not "stop"."""
+    return command(text) == "stop_task" and bool(re.search(r"\b(cancel|cancela|never ?mind)\b", fold(text)))
+
+
 def may_mean_stop(text):
     """True when a word or phrase that could mean "stop" occurs anywhere in the text."""
     said = f" {fold(text)} "

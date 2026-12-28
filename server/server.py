@@ -25,6 +25,7 @@ from aiortc.mediastreams import MediaStreamError
 import agents
 import annotate
 import artifacts
+import clock
 import judge
 import live
 import voice
@@ -68,7 +69,7 @@ MIC_WORDS = {"yo", "io", "uh", "um", "hmm", "hm", "ah", "oh", "hey", "hello", "h
 MIC_NUMBERS = {"one", "two", "three", "1", "2", "3", "123"}
 LISTENING = "Listening. Tell me what you would like done."
 NO_HANDS = ("live", "when", "wait", "watch", "read_text", "screenshot")  # the client runs them without the mouse or keyboard
-LOCAL_ACTIONS = ("annotate", "clear_overlay", "create_artifact", "open_artifact", "say")  # run by the server, never sent to the client
+LOCAL_ACTIONS = ("annotate", "clear_overlay", "create_artifact", "open_artifact", "say", "history")  # run by the server, never sent to the client
 # A screenshot and nothing else ("take a screenshot", "screenshot this window"); "... and send it to X" goes to the planner.
 SCREENSHOT_ONLY = re.compile(
     r"^(?:(?:please|hey moonwalk|moonwalk|can you|could you|now)[, ]+)*(?:take|grab|capture|make|get)?\s*(?:me )?"
@@ -87,6 +88,11 @@ TASK_VERDICTS = {"stop", "quit", "change", "instead", "add", "more"}
 MORE_S = 6  # silence after words that break off, before moonwalk asks what was meant to follow
 KEPT_S = 600  # how long a request waits for another agent
 OFFER_WORDS = {"use", "with", "go", "on", "switch", "to", "take", "yes", "okay", "ok", "please", "then"}
+ACTING = {"computer.commands", "computer.plan", "plan.append", "live.plan"}  # messages that make the client act
+TAKE_BACK_S = 60  # a "stop" this soon after an agreement cancels it
+BEGUN = " (already begun and then cut off, perhaps done: do nothing of it now unless this instruction asks for it again)"
+AGREED_S = 2  # how often moonwalk looks whether an agreed time has come
+READ_S = 8  # an agreed time leaves the last reply on the screen this long
 ANSWER_S = 20  # spoken words that equal a choice answer the question for this long; then they are checked like any others
 LATER_MIN = 5  # minutes a wait goes on in the background, claude_cli.LATER_S
 SENTENCE = re.compile(r"[.!?。！？।][\"'”’)]*$")  # how the recogniser ends what sounds finished
@@ -239,7 +245,7 @@ ACTIVITIES = {
     "switch_screen": ("look", "Looking"), "find": ("search", "Searching the page"),
     "clipboard_paste": ("type", "Pasting"), "scroll": ("scroll", "Scrolling"), "wait": ("wait", "Waiting"), "when": ("wait", "Waiting"),
     "annotate": ("draw", "Drawing"), "clear_overlay": ("draw", "Clearing the drawings"), "create_artifact": ("write", "Writing"),
-    "open_artifact": ("open", "Opening"), "live": ("draw", "Getting ready"),
+    "open_artifact": ("open", "Opening"), "history": ("look", "Looking back"), "live": ("draw", "Getting ready"),
 }
 # Shortcuts with a purpose the user knows; any other key leaves the line as it is.
 SHORTCUTS = {"cmd+c": "Copying", "cmd+x": "Cutting", "cmd+v": "Pasting", "cmd+z": "Undoing", "cmd+s": "Saving", "cmd+p": "Printing"}
@@ -337,6 +343,11 @@ class Session(Execution):
         self.flashes = Flashes()
         self.at_step = None  # (plan id, the step that runs, since when, it and the steps after it)
         self.speech_pointer = None  # the mouse pointer in global points when the current utterance started
+        self.user_said = collections.deque(maxlen=50)  # (time.time(), words) of what the user said or typed to moonwalk
+        self.said_at = 0.0  # when the words of the running request were said, 0 when it is not from the user
+        self.replied_at = 0.0  # time.time() of the last agent.message
+        self.agreed_told = set()  # (id, time) of the agreed times that were told
+        self.agreed_new = self.agreed_last = ()  # ids from the reply that is about to go out, and from the last one
         self.spoken = collections.deque(maxlen=8)  # (final transcript, the pointer when it started)
         self.recent = collections.deque(maxlen=10)  # last few Frames, for models that look at recent motion
         self.frames_seen = 0
@@ -617,10 +628,13 @@ class Session(Execution):
             self.send(msg)
 
     def send(self, msg):
+        if msg["type"] in ACTING and (row := (self.watch_origin or {}).get("agreed")) and not self.memory.begin_agreed(row["id"]):
+            raise RuntimeError("the start of an agreed action could not be written down")
         if msg["type"] in TELLING:
             self.tell()
         if msg["type"] == "agent.message":
-            self.last_said = (msg["text"], time.monotonic())
+            self.last_said, self.replied_at = (msg["text"], time.monotonic()), time.time()
+            self.agreed_last, self.agreed_new = self.agreed_new, ()
             if msg.get("choices"):
                 self.asked = msg["text"], msg["choices"], self.about, time.monotonic()
         if msg["type"] in ("agent.message", "error"):
@@ -753,7 +767,9 @@ class Session(Execution):
                 return self.send({"type": "error", "message": "ax.diff needs elements with ids"})
             self.ax_version += 1
         elif kind == "input.text.append":
-            self.instruct(str(msg.get("text", "")))
+            text = str(msg.get("text", ""))
+            self.user_said.append((time.time(), text.strip()))
+            self.instruct(text)
         elif kind == "computer.input.waiting":
             command_id = msg.get("id")
             if command_id in self.pending or any(command_id in ids for _, ids in self.plans.values()):
@@ -1019,6 +1035,191 @@ class Session(Execution):
             return voice_models.chosen().name
         return ""
 
+    def said_when(self, text):
+        return next((at for at, said in reversed(self.user_said) if said == text), None)
+
+    def not_said(self, text):
+        """These words were not for moonwalk."""
+        if entry := next((e for e in reversed(self.user_said) if e[1] == text.strip()), None):
+            self.user_said.remove(entry)
+
+    @memory.db_safe(list)
+    def said_before(self, since=0, until=math.inf, limit=500, offset=0):
+        """What the user said to moonwalk and what it replied, newest first, from the record of the requests."""
+        if self.memory:
+            since = max(since, self.memory.cleared_at())
+        return self.telemetry.list_requests(limit, offset, talk=(since, until))["items"]
+
+    def clock_line(self):
+        """The time, and how long ago the user and moonwalk last said something, for a turn of the planner."""
+        now, said = time.time(), self.said_at or time.time()
+        before = max((at for at, _ in self.user_said if at < said - 1), default=0)  # a changed request stands there twice
+        if not before and (last := next((r for r in self.said_before(limit=2) if r["id"] != self.active_request_id), None)):
+            before = last["started_at"]  # from before this start of the server
+            self.replied_at = self.replied_at or last["ended_at"] or 0
+        line = f"Now: {clock.day(now)}."
+        if now - said >= 60:
+            line += f" This instruction was said {clock.when(said, now)}."
+        if before:
+            line += f" The user's last message{' before this one' if self.said_at else ''}: {clock.when(before, now)}."
+        if self.replied_at:
+            line += f" Your last reply: {clock.when(self.replied_at, now)}."
+        if rows := self.memory and self.memory.agreed():
+            mine = ((self.watch_origin or {}).get("agreed") or {}).get("id")  # this turn does it
+            line += "\nAgreed, still to come: " + "; ".join(f'id {r["id"]}, {clock.when(r["at"], now)}{" and every " + clock.length(r["every"]) if r["every"] else ""}: '
+                                          f'{json.dumps(r["about"], ensure_ascii=False)}{BEGUN if r["begun"] and r["id"] != mine else ""}' for r in rows)
+        return line
+
+    def agreed_times(self, asked):
+        """What the planner's "remind" asks for, each as (the agreed time it changes, its new time, what it is about, the
+        seconds until it comes again). Without a new time it is dropped. Raises ValueError for what cannot be kept."""
+        rows, now, out = self.memory.agreed() if self.memory else [], time.time(), []
+        for n in asked if isinstance(asked, list) else [asked]:
+            if not isinstance(n, dict):
+                raise ValueError("it must be an object")
+            old = next((r for r in rows if r["id"] == n.get("id")), None)
+            if not old and (n.get("id") is not None or n.get("drop")):
+                raise ValueError(f'nothing agreed has the id {n.get("id")}')
+            if n.get("drop"):
+                out.append((old, None, "", 0))
+                continue
+            at, about = old and old["at"], n.get("about") or old and old["about"]
+            if not isinstance(about, str) or not about.strip():
+                raise ValueError('"about" is missing')
+            try:
+                every = float(n["every_min"]) * 60 if n.get("every_min") is not None else old["every"] if old else 0
+                if n.get("at") and ":" not in n["at"]:
+                    raise TypeError  # a day alone would be midnight
+                if n.get("at"):
+                    at = clock.parse(n["at"])
+                elif n.get("in_min") is not None or not old and every:
+                    at = (clock.parse(n["from"]) if n.get("from") else self.said_at or now) + (
+                        float(n["in_min"]) * 60 if n.get("in_min") is not None else every)
+                if at is None:
+                    raise ValueError('"at" or "in_min" is missing')
+                if not (at > now or old and at == old["at"]):
+                    raise ValueError(f"that time is over: {clock.when(at, now)}")
+                clock.day(at)
+            except (TypeError, OverflowError, OSError):
+                raise ValueError("the time cannot be read") from None
+            if every and not 60 <= every < math.inf:
+                raise ValueError('"every_min" must be 1 or more')
+            out.append((old, at, about, every))
+        return out
+
+    def agree(self, asked, text):
+        """Keeps, changes or drops agreed times as the planner's "remind" asks. Returns `text`, its reply, with their clock times."""
+        times = []
+        try:
+            for old, at, about, every in self.agreed_times(asked):
+                if at is None:
+                    self.memory.drop_agreed(old["id"])
+                    continue
+                said = "; then: ".join(t for t in (old and old["said"], self.said_at and self.active_goal) if t)
+                if not (id := self.memory and self.memory.agree(at, about, said, every, old and old["id"])):
+                    raise ValueError("it could not be written down")
+                self.agreed_new = (*self.agreed_new, id)
+                times.append((clock.short(at).replace(time.strftime(" %Y "), " "), about))
+        except ValueError as e:
+            return f"I could not keep that time: {e}."
+        for at, about in times:
+            if "{time}" in text:
+                text = text.replace("{time}", at, 1)
+            elif at not in text:
+                text = f"{'' if text == 'done' else text}\n{at}: {about}".strip()
+        return text.replace("{time}", times[-1][0]) if times else text
+
+    async def keep_agreed(self):
+        while not self.closed:
+            self.tell_agreed()
+            await asyncio.sleep(AGREED_S)
+
+    def tell_agreed(self):
+        """Starts a turn for the first agreed time that has come, once nothing runs, nobody speaks and the last reply can be read.
+        One that was begun and cut off is never started again. That, and any beside a task without an end or while no agent works, is only said."""
+        now = time.time()  # the monotonic clock stands still while the Mac sleeps
+        has_turn = [w.get("agreed") for w in (self.watch_origin or {}, *(item[2]["wait"] for item in self.queue if item[1] == "watch"))]
+        due = [r for r in (self.memory.agreed() if self.memory else ()) if r["at"] <= now and (r["id"], r["at"]) not in self.agreed_told
+               and not any(w and w["id"] == r["id"] for w in has_turn)]
+        asked = self.asked and time.monotonic() - self.asked[3] < ANSWER_S
+        if not due or self.talking() or self.parts or self.decisions or asked or now - self.replied_at < READ_S:
+            return
+        row, running = due[0], self.is_busy() or bool(self.jobs)
+        if not running and (self.kept or row["begun"]) or self.is_busy() and self.is_open():
+            return self.say_agreed(row)
+        if running or any(not open_ended(item) for item in self.queue):
+            return
+        note = (f"The user said {json.dumps(row['said'], ensure_ascii=False)}, and you agreed on {clock.short(row['at'])} for this: "
+                f"{json.dumps(row['about'], ensure_ascii=False)}. That time has come. Only if the user asked you to do exactly this on the Mac "
+                "then, do it now. Otherwise take no step and tell them in one short sentence. When the line \"Agreed\" says that it "
+                "is a minute or more ago, say also how long." + (" It comes again by itself." if row["every"] else ""))
+        self.enqueue((f"It is time: {row['about']}", "watch", {"note": note, "wait": {"task": row["about"], "agreed": row}}))
+        self.takeover.clear()
+        self.kick_queue()
+
+    def say_agreed(self, row):
+        """Tells the user an agreed time without the planner, and what is known of the action."""
+        if not (row := self.agreed_row(row)):
+            return
+        late = time.time() - row["at"]
+        when = f"This was due at {clock.short(row['at'])}, {clock.length(late)} ago" if late >= 60 else "It is time"
+        known = ("I had begun and was interrupted, so I do not know whether it was finished." if row["begun"]
+                 else "This is only a reminder, I did nothing.")
+        self.say_mid_task(f"{when}: {row['about']}. {known}")
+        self.record_task_summary(row["about"], known, local=True)
+        self.end_agreed(row)
+
+    def agreed_row(self, row):
+        """The agreed time as it stands on disk now, None when it was dropped or moved."""
+        return next((r for r in self.memory.agreed() if (r["id"], r["at"]) == (row["id"], row["at"])), None)
+
+    def stop_agreed(self):
+        """What a stop with nothing to stop means for the agreed times: right after one was agreed it takes it back, else
+        the next one is named. Returns the words for it."""
+        rows = self.memory.agreed() if self.memory else []
+        new = [r for r in rows if r["id"] in self.agreed_last and time.time() - self.replied_at < TAKE_BACK_S]
+        for r in new:
+            self.memory.drop_agreed(r["id"])
+        return "".join(f" {'Cancelled' if new else 'Still to come'}: {clock.short(r['at'])}, {r['about']}." for r in new or rows[:1])
+
+    def end_agreed(self, row):
+        self.agreed_told.add((row["id"], row["at"]))  # on a full disk it cannot be taken away
+        self.memory.end_agreed(row["id"])
+
+    def after_agreed(self, row, state):
+        """After a turn for an agreed time. What stays on disk is told later: a time that a newer request pushed aside, and
+        an action that was begun and cut off."""
+        begun = (self.agreed_row(row) or row)["begun"]
+        if state == "waiting" or state == "done" and self.reply and not self.stray or self.takeover.is_set() and not begun:
+            self.end_agreed(row)
+        elif not begun and not asyncio.current_task().cancelling():
+            self.say_agreed(row)
+
+    def look_back(self, words, since, until):
+        """Earlier requests and replies with all of `words`, or with the most of them, newest first, in lines for the planner."""
+        want, now, found = memory.stems(words), time.time(), []
+        main = getattr(self, "_session", self)  # the planner of a parallel job does not know what was removed
+        gone = [memory.stems(e["note"]) for e in getattr(main.model, "log", ()) if e.get("kind") == "forgot"]
+        for offset in range(0, telemetry.KEEP_REQUESTS, 500):
+            rows = self.said_before(since, until, offset=offset)
+            for r in rows:
+                has = memory.stems(f'{r["instruction"]} {r["reply"]}')
+                if r["id"] != self.active_request_id and (not want or want & has) and not any(len(g & has) * 2 > len(g) for g in gone):
+                    found.append((len(want & has), r))
+            if len(rows) < 500:
+                break
+        best = max((n for n, _ in found), default=0)
+        found = [r for n, r in found if n == best]
+        if not found:
+            return ("nothing was found in the record of earlier requests. It holds only what the user and you said to each other: "
+                    "if the question is about anything else, look for it in the apps now")
+        def text(s):
+            return json.dumps(s if len(s) <= 300 else s[:300] + "…", ensure_ascii=False)
+        return f"{len(found)} found, newest first" + "".join(
+            f'\n  {clock.day(r["started_at"])}, {clock.length(now - r["started_at"])} ago, the user: {text(r["instruction"])}'
+            + (f' You, {clock.length((r["ended_at"] or r["started_at"]) - r["started_at"])} later: {text(r["reply"])}' if r["reply"] else "")
+            for r in found[:8])
+
     def current_session_snapshot(self):
         return {
             "id": self.id,
@@ -1044,6 +1245,8 @@ class Session(Execution):
         self.session_cached_tokens = 0
         self.session_output_tokens = 0
         self.session_thinking_tokens = 0
+        self.user_said.clear()
+        self.replied_at = 0.0
         self.emit_telemetry_updated()
 
     def emit_telemetry_updated(self):
@@ -1067,6 +1270,7 @@ class Session(Execution):
             model=self.model_name(),
             frontmost_app=front,
             was_queued=was_queued,
+            started_at=None if source in ("watch", "live", "reopen") else self.said_when(instruction),
         )
         self.active_request_id = req_id
         if source == "live" and self.live_task:  # its page or loop asked for this turn
@@ -1595,7 +1799,7 @@ class Session(Execution):
                 waiting[0].set_result(reply)
             return True
         command = voice.command(text)
-        if command is None:
+        if command is None or self.may_drop_agreed(text):
             return False
         self.vlog("phrase", command)
         if command == "stop_listening":
@@ -1682,6 +1886,7 @@ class Session(Execution):
         reads an answer, which "Stopped." would replace."""
         busy = bool(self.model_task and not self.model_task.done() or self.jobs or self.live.get("on"))
         everything = everything or self.after_stop or not busy
+        idle = not (busy or self.queue or self.kept or self.later)
         lost = self.take_over(everything, at)
         if everything:
             self.end_later()
@@ -1691,7 +1896,7 @@ class Session(Execution):
         if answered and not lost:
             self._sync_active_request(status="interrupted", reply=self.last_said[0])
             return self.emit_telemetry_updated()
-        self.send({"type": "agent.message", "text": "Stopped." + (" " + not_done(lost) if lost else "")})
+        self.send({"type": "agent.message", "text": "Stopped." + (" " + not_done(lost) if lost else self.stop_agreed() if idle else "")})
 
     def asked_for(self):
         """Whether the speech was said with the talk key held, or is the first after the mic was turned on."""
@@ -1843,6 +2048,8 @@ class Session(Execution):
         """Does what the judge decided about `text`, heard or typed while `task` ran. `clear`: a stop needs no more words.
         Returns what was done, for the log."""
         held = self.objection and not self.objection.done()
+        if verdict == "no":
+            self.not_said(text)
         if verdict == "no" or verdict == "keep" and not answer and not held:
             self.retract()
             return "nothing"
@@ -1874,6 +2081,7 @@ class Session(Execution):
             for i, item in enumerate(self.queue):
                 if item[2] == self.heard_tr:
                     self.queue[i] = (f"{item[0]} {text}", *item[1:])
+                    self.user_said.append((time.time(), self.queue[i][0]))
                     if item[0] in self.dependent:
                         self.dependent.add(self.queue[i][0])
                     self.emit_status()
@@ -1935,6 +2143,7 @@ class Session(Execution):
             return self.voice_id.follow(who)
         if not check or self.closed:
             return
+        self.not_said(text)
         self.tell_other(True)
         asyncio.get_running_loop().call_later(OTHER_S, self.tell_other, False)
         if not (self.untold and self.untold["text"] == text == self.instruction and self.model_task):
@@ -1951,6 +2160,8 @@ class Session(Execution):
         """The planner found no instruction in the running request. Returns whether that may be so: speech that was
         asked for and typed text always get an answer."""
         self.stray = self.instruction in self.unsure
+        if self.stray:
+            self.not_said(self.instruction)
         return self.stray
 
     def wait_for_more(self, parts, question):
@@ -2049,7 +2260,8 @@ class Session(Execution):
         picked = self.picks(text)
         if not picked and self.chat_command(text):
             return
-        if voice.command(text) == "stop_task" and (self.is_busy() or self.queue or self.kept or self.later or self.live.get("on")):
+        if voice.command(text) == "stop_task" and not self.may_drop_agreed(text) and (
+                self.is_busy() or self.queue or self.kept or self.later or self.live.get("on") or self.memory and self.memory.agreed()):
             self.stop_task()
             return
         replace = replace or self.takeover.is_set() and bool(self.is_busy() or self.jobs)  # a stopped task that is still ending
@@ -2196,10 +2408,13 @@ class Session(Execution):
             try:
                 await self.handle(cur_text, source=cur_source, from_queue=queued, transcript_id=cur_tr)
             except Exception as e:  # one failed instruction must not end the queue or leave the session stuck
-                if text := self.went_wrong(e, cur_text, again):
+                row = cur_source == "watch" and cur_tr["wait"].get("agreed")
+                if text := self.went_wrong(e, cur_text, again or bool(row and (self.agreed_row(row) or row)["begun"])):
                     cur_text, again = text, True
                     continue
                 self.reset_active()
+                if row and not self.closed:
+                    self.say_agreed(row)
             again = False
             if (self.reply or {}).get("problem"):
                 break  # the queue waits for an agent that works
@@ -2230,8 +2445,11 @@ class Session(Execution):
 
     async def handle(self, text, source="typed", from_queue=False, transcript_id=None):
         """Runs one instruction: a memory request, else locally if it names everything it needs, else the planner."""
+        self.said_at = 0.0
         if source == "watch":
             return await self.watch_turn(text, transcript_id, from_queue)
+        if source != "live":
+            self.said_at = self.said_when(text) or time.time()
         parts, self.parts = self.parts if source == "voice" else None, None
         corrects, self.corrects = self.corrects, ""
         if getattr(self.model, "local_req_id", None) is not None:
@@ -2394,7 +2612,7 @@ class Session(Execution):
                 self.emit_status("listening" if self.listening else "idle", "")
             elif self.memory and not self.aside:
                 self.memory.end(task, state, result_text)
-            self.end_telemetry_request(status=state, reply=result_text, mode=self.active_mode,
+            self.end_telemetry_request(status="done" if self.stray else state, reply=result_text, mode=self.active_mode,
                                        request_id=req_id, emit=(self.reply is None))
 
     async def watch_turn(self, text, seen, from_queue=False):
@@ -2418,10 +2636,13 @@ class Session(Execution):
         try:
             await self.plan_text(text)
             state = self.ended()
+        except Exception:
+            state = "error"  # see _drain
+            raise
         finally:
             origin, self.watch_origin = self.watch_origin, None
             said = (self.reply or {}).get("text") or (self.reply or {}).get("message") or ""
-            if (self.reply or {}).get("problem"):
+            if (self.reply or {}).get("problem") and not origin.get("agreed"):
                 self.keep(text, "watch", seen)
             if self.aside:
                 state = "waiting"
@@ -2432,6 +2653,8 @@ class Session(Execution):
                     self.record_unfinished(origin["task"], state, said)
                 if self.memory and origin.get("memory"):
                     self.memory.end(origin["memory"], state, said)
+            if (row := origin.get("agreed")) and state != "error":
+                self.after_agreed(row, state)
             self.end_telemetry_request(status=state, reply=(self.reply or {}).get("text") or "", mode=self.active_mode,
                                        request_id=req_id, emit=(self.reply is None))
 
@@ -2530,7 +2753,8 @@ class Session(Execution):
     def run_local(self, cmd, via):
         """Runs a step of LOCAL_ACTIONS and returns its result. An annotate step's shapes were drawn while its reply
         streamed; its size and keep and clear_overlay are sent here; create_artifact saves the artifact and tells the
-        client; open_artifact opens a saved one again; say tells the user something while the task goes on."""
+        client; open_artifact opens a saved one again; say tells the user something while the task goes on; history looks
+        up what was said earlier."""
         res = {"type": "computer.command.results", "id": cmd["id"], "ok": True}
         self.runs(cmd)
         if cmd["action"] == "clear_overlay":
@@ -2550,6 +2774,8 @@ class Session(Execution):
         if cmd["action"] == "say":
             self.say_mid_task(cmd["text"])
             self.emit_status()
+        if cmd["action"] == "history":
+            res["detail"] = self.look_back(cmd["words"], cmd["from"], cmd["to"])
         if cmd["action"] != "create_artifact":
             self.record_action_event(cmd, via=via)
             return res
@@ -2595,6 +2821,11 @@ class Session(Execution):
         self.emit_status("done", LISTENING)
         self.send({"type": "agent.message", "text": LISTENING})
         return "command"
+
+    def may_drop_agreed(self, text):
+        """Whether "cancel that" can mean an agreed time: one is kept and there is nothing to stop. The planner decides."""
+        return bool(voice.cancels(text) and self.memory and not (self.after_stop or self.is_busy() or self.jobs or self.queue or self.kept or self.later
+                                         or self.live.get("on")) and self.memory.agreed())
 
     def chat_command(self, text):
         """Opens the Chat window for "open chat" without a model call. Returns whether it was that command."""
@@ -2860,6 +3091,7 @@ class Session(Execution):
         elif who and (self.clicked or not who.other):
             self.voice_id.follow(who)
         self.spoken.append((text, self.speech_pointer))
+        self.user_said.append((time.time(), text.strip()))
         sure = self.asked_for()
         doubtful = doubtful and not sure
         early, self.early = self.early, None
@@ -3158,6 +3390,7 @@ async def post_session(request):
             session.send_voice_models()
             session.send_voice_id()
             session.model.start()
+            session.spawn(session.keep_agreed())
             if problem := request.app[MODEL].pop("instead", None):
                 session.send({"type": "provider.changed", "id": request.app[MODEL]["id"], "model": request.app[MODEL]["model"], "problem": problem})
 

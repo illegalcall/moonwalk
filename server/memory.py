@@ -3,6 +3,7 @@
 Nothing here is sent anywhere except the notes, which go to the planner with an instruction."""
 import functools
 import json
+import math
 import os
 import re
 import sqlite3
@@ -79,7 +80,9 @@ class Memory:
             PRAGMA secure_delete = ON;
             CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL UNIQUE COLLATE NOCASE, at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, instruction TEXT NOT NULL, state TEXT NOT NULL,
-                result TEXT NOT NULL DEFAULT '', at REAL NOT NULL);""")
+                result TEXT NOT NULL DEFAULT '', at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS agreed (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, about TEXT NOT NULL,
+                said TEXT NOT NULL, every REAL NOT NULL, begun INTEGER NOT NULL DEFAULT 0);""")
         # An older version reads and writes the file without these. origin: "asked" (the user asked to keep it), "request"
         # (they said it in a request), "summary" (no request found for it), "typed" (written on the Memory page), NULL (unknown).
         have = {row[1] for row in self.db.execute("PRAGMA table_info(notes)")}
@@ -89,6 +92,9 @@ class Memory:
             except sqlite3.OperationalError as e:
                 if "duplicate column" not in str(e):  # another connection added it
                     raise
+        if not self.cleared_at():  # an older version did not write down when it cleared the history
+            at = self.db.execute("SELECT MIN(at) FROM tasks").fetchone()[0] or time.time()
+            self.db.execute(f"PRAGMA user_version = {int(at)}")
         # A task still running when the server last stopped did not finish.
         self.db.execute("UPDATE tasks SET state = 'interrupted' WHERE state = 'running'")
 
@@ -188,6 +194,43 @@ class Memory:
         """Clears the history, and the notes that were taken from its requests without the user asking to keep them."""
         self.db.execute("DELETE FROM tasks")
         self.db.execute("DELETE FROM notes WHERE origin IN ('request', 'summary')")
+        self.db.execute(f"PRAGMA user_version = {math.ceil(time.time())}")
+
+    @db_safe(list)
+    def agreed(self):
+        """What moonwalk has to tell or do at a time, the next one first. `said`: the user's words for it. `every`: seconds
+        until it comes again, or 0. `begun`: its first step went out."""
+        return [dict(zip(("id", "at", "about", "said", "every", "begun"), row)) for row in
+                self.db.execute("SELECT id, at, about, said, every, begun FROM agreed ORDER BY at, id")]
+
+    @db_safe(False)
+    def agree(self, at, about, said, every=0, id=None):
+        """Keeps an agreed time, or changes the one with this id. Returns its id."""
+        about, said = (SECRET.sub("[removed]", " ".join(t.split()))[:MAX_NOTE] for t in (about, said))
+        return self.db.execute("INSERT OR REPLACE INTO agreed (id, at, about, said, every) VALUES (?, ?, ?, ?, ?)",
+                               (id, at, about, said, every)).lastrowid
+
+    @db_safe(False)
+    def begin_agreed(self, id):
+        self.db.execute("UPDATE agreed SET begun = 1 WHERE id = ?", (id,))
+        return True
+
+    @db_safe()
+    def end_agreed(self, id):
+        """The time has come and is told: one that comes again gets its next time, any other goes."""
+        now = time.time()
+        self.db.execute("DELETE FROM agreed WHERE id = ? AND at <= ? AND every = 0", (id, now))
+        self.db.execute("UPDATE agreed SET begun = 0, at = at + every * (CAST((? - at) / every AS INTEGER) + 1) WHERE id = ? AND at <= ?",
+                        (now, id, now))
+
+    @db_safe()
+    def drop_agreed(self, id):
+        self.db.execute("DELETE FROM agreed WHERE id = ?", (id,))
+
+    @db_safe(0)
+    def cleared_at(self):
+        """When the history was cleared last, 0 for never."""
+        return self.db.execute("PRAGMA user_version").fetchone()[0]
 
 
 def origin(note):

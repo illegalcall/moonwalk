@@ -275,6 +275,7 @@ def test_a_late_other_voice_is_taken_back_before_the_first_step(monkeypatch, tmp
     assert not [m for m in s.channel.sent if m["type"] == "transcript.final" and m["text"]]
     assert kinds(s) == [("Play the game.", "other_voice")]
     assert [m["on"] for m in s.channel.sent if m["type"] == "voice.other"][0]
+    assert not s.user_said and not s.said_before()
 
 
 def test_after_the_first_step_a_late_other_voice_changes_nothing(monkeypatch, tmp_path):

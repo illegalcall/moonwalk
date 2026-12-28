@@ -7,6 +7,9 @@ import json
 import os
 import re
 import subprocess
+import time
+
+import clock
 
 ENABLED = os.environ.get("MOONWALK_JUDGE", "1") == "1"
 MODEL = os.environ.get("MOONWALK_JUDGE_MODEL", "sonnet")  # bench/README.md has the comparison
@@ -86,6 +89,7 @@ def describe(goal="", steps=(), said="", said_ago=None, app="", window="", queue
                      "else's, translated. It is often wrong about single words.")
     if also:
         lines.append(f"About the words heard now: {also}")
+    lines.append(f"Now: {clock.day(time.time())}")
     return "\n".join(lines)
 
 

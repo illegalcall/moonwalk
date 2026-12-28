@@ -42,7 +42,7 @@ JOB_STATE = {
     "active_phase": lambda: "idle", "active_request_id": lambda: None, "active_request_t0": lambda: 0.0,
     "active_started_at": lambda: 0.0, "active_steps": list, "active_parts": list, "part_of": list,
     "active_ttfc_ms": lambda: None, "active_ttft_ms": lambda: None,
-    "about": str, "at_step": lambda: None, "answers": lambda: False, "context": list, "instruction": str, "local_actions": lambda: 0,
+    "about": str, "at_step": lambda: None, "answers": lambda: False, "context": list, "instruction": str, "said_at": float, "local_actions": lambda: 0,
     "model": lambda: None, "model_task": lambda: None, "pending_transcript_id": lambda: None, "reply": lambda: None,
     "home_app": lambda: None, "ui_free": lambda: False, "job_id": str, "live_coming": lambda: False, "writing": dict,
     "still_id": lambda: None, "no_hands": lambda: False, "needs_hands": lambda: False, "aside": lambda: False,
