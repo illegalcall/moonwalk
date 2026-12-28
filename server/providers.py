@@ -49,9 +49,10 @@ CLIS = {
             "needs": "Needs a ChatGPT Plus, Pro, Business, Edu or Enterprise account."},
 }
 # Programs that speak the Agent Client Protocol, run by acp_cli.py: the command, the sign-in command, the mode that keeps
-# their own tools off, and how they get moonwalk's system prompt ("{system}"), through the session or the environment.
+# their own tools off, the model until the user picks one (without it the program's own), and how they get moonwalk's
+# system prompt ("{system}"), through the session or the environment.
 ACPS = {
-    "agy": {"title": "Antigravity", "acp": ["agy", "acp"], "login": "agy login", "mode": "plan",
+    "agy": {"title": "Antigravity", "acp": ["agy", "acp"], "login": "agy login", "mode": "plan", "model": "gemini-helium",
             "install": "curl -fsSL https://antigravity.google/cli/install.sh | bash && ~/.local/bin/agy login",
             "needs": "Needs a Google account.",
             "meta": {"antigravity": {"systemPrompt": {"append": "{system}"}}}},
@@ -156,9 +157,18 @@ def default_model(name):
         return os.environ.get("MOONWALK_API_MODEL") or chosen
     if name in local.PROGRAMS:
         return local.default_model(name, chosen)
-    if name in ACPS:  # without a choice, the program's own current model
+    if name in ACPS:
         import acp_cli
-        return chosen or (acp_cli.known(name).get("current") or {}).get("id")
+        found = acp_cli.known(name)
+        return chosen or acp_cli.first_model(ACPS[name], [m["id"] for m in found.get("models", [])], (found.get("current") or {}).get("id"))
+
+
+def picked(name, model):
+    """The user's pick, or None where the entry in ACPS names a model: that one is looked for at every start and never
+    saved, because the program may stop offering it."""
+    if "model" in ACPS.get(name, {}):
+        return model or settings().get("models", {}).get(name)
+    return model or default_model(name)
 
 
 async def signed_in(name):
@@ -280,9 +290,8 @@ def model_name(name, model):
         return entry["name"]
     if name in ACPS:
         import acp_cli
-        current = acp_cli.known(name).get("current") or {}
-        if current.get("id") == model and current.get("name"):
-            return current["name"]
+        if entry := next((m for m in acp_cli.known(name).get("models", []) if m["id"] == model), None):
+            return entry["name"]
     return model_lists.claude_name(model) if name == CLAUDE and model in model_lists.ALIASES else model
 
 
@@ -312,7 +321,7 @@ async def factory(name, model=None):
     """A function from a Session to its planner."""
     if name in local.PROGRAMS and not model:
         await local.look(name)
-    model = model or default_model(name)
+    model = picked(name, model)
     if name == CLAUDE:
         return lambda session: claude_cli.ClaudeCLI(session, model)
     if name == CODEX:
@@ -395,13 +404,13 @@ async def use(name, model, current, switch):
     if not ok:
         raise RuntimeError(reason)
     make = await factory(name, model)
-    model, before = model or default_model(name), current()
+    keep, model, before = picked(name, model), model or default_model(name), current()
     try:
         await switch(name, model, make)
     except RuntimeError as e:
         print(f"provider {name}: {model} refused: {e}", flush=True)
         raise RuntimeError(refusal(name, model, before["model"])) from None
-    keep_model(name, model)
+    keep_model(name, keep)
     fitting.add(t := asyncio.ensure_future(fit_pictures(name, model)))
     t.add_done_callback(fitting.discard)
 

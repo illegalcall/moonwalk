@@ -145,6 +145,11 @@ async def check(name, spec):
     return found
 
 
+def first_model(spec, offered, own):
+    """The model until the user picks one: the entry's, if the program offers it, else the program's own."""
+    return spec["model"] if spec.get("model") in offered else own
+
+
 async def read_models(name, spec):
     """One entry per model the program offers, in models.py's shape: from a current check, else from a new one."""
     found = known(name)
@@ -175,7 +180,7 @@ class AcpCLI(ClaudeCLI):
         super().__init__(session)
         self.name, self.spec = name, spec
         self.main = self.keeps_log  # the only planner whose session is saved and resumed
-        self.model = model  # None: the program's own choice, read from the session
+        self.model = model  # None: first_model, once the session is open
         saved = load_state(name)
         self.text_only_models = set(saved.get("text_only", []))
         self.acp_session = None  # the program's session id
@@ -247,7 +252,7 @@ class AcpCLI(ClaudeCLI):
         """The chosen model, its lowest thinking level, and the mode in which the agent's tools stay off."""
         models = option(self.options, "model")
         if self.model is None:
-            self.model = models and models.get("currentValue")
+            self.model = models and first_model(self.spec, [o["value"] for o in models.get("options", [])], models.get("currentValue"))
         await self.set_option(rpc, "model", self.model)
         if levels := option(self.options, "thought_level"):
             await self.set_option(rpc, "thought_level", os.environ.get("MOONWALK_ACP_EFFORT") or lowest(levels))

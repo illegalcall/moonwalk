@@ -6,6 +6,7 @@ import sys
 import time
 
 import pytest
+from aiohttp.test_utils import TestClient, TestServer
 
 import acp_cli
 import claude_cli
@@ -293,6 +294,95 @@ def test_words_said_during_a_call_cut_it_and_join_the_instruction(monkeypatch, t
     assert requests(tmp_path, "session/cancel") and len(prompts) == 2
     assert any("3 multiplied by 4. No, not 4, 5." in b.get("text", "") for b in prompts[1])
     assert said(s) == ["computed 3 times 5"]
+
+
+def use(model=None):
+    """What runs after a click on "Use", with `model` or without."""
+    ran = []
+
+    async def scenario():
+        async def switch(name, model, make):
+            ran.append(model)
+        await providers.use("fake", model, lambda: {"id": "claude-cli", "model": "sonnet"}, switch)
+        await asyncio.gather(*providers.checking.values())
+        providers.checking.clear()  # the next scenario has its own event loop
+    asyncio.run(scenario())
+    return ran[0]
+
+
+def started():
+    """The model a new planner runs with after one request."""
+    async def scenario():
+        s = session()
+        s.model = (await providers.factory("fake"))(s)
+        s.model.start(prime=False)
+        await ask(s, "what is open?")
+        await s.model.close()
+        assert said(s) == ["ok"]
+        return s.model.model
+    return asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("ours, first", [("m-plain", "m-plain"), ("m-gone", "m-fast")])
+def test_the_model_until_the_user_picks_one(monkeypatch, tmp_path, ours, first):
+    """The entry's model if the program offers it, else the program's own. A click on "Use" does not make it a pick."""
+    monkeypatch.setitem(providers.ACPS, "fake", {**SPEC, "model": ours})
+    replies(monkeypatch, DONE, DONE)
+    assert started() == first  # before any check
+    asyncio.run(acp_cli.check("fake", providers.ACPS["fake"]))
+    assert use() == first and "fake" not in providers.settings()["models"]
+    assert use("m-fast") == use() == providers.settings()["models"]["fake"] == started() == "m-fast"
+
+
+def test_a_check_from_before_the_entry_named_a_model(monkeypatch):
+    """The program's own model in an old check does not win over the entry's."""
+    monkeypatch.setitem(providers.ACPS, "fake", {**SPEC, "model": "m-plain"})
+    names = {"m-fast": "Fast", "m-plain": "Plain"}
+    acp_cli.save_state("fake", check={"signed_in": True, "reason": "", "models": [{"id": i, "name": n} for i, n in names.items()],
+                                      "current": {"id": "m-fast", "name": "Fast"}, "at": 0})
+    assert use() == "m-plain" and providers.model_name("fake", "m-plain") == "Plain"
+
+
+def test_the_model_nobody_picked_is_gone(monkeypatch):
+    """The last check still lists it, the program no longer does: its own model runs, without an error."""
+    monkeypatch.setitem(providers.ACPS, "fake", {**SPEC, "model": "m-plain"})
+    asyncio.run(acp_cli.check("fake", providers.ACPS["fake"]))
+    assert use() == "m-plain"
+    gone = FAKE.replace(', {"value": "m-plain", "name": "Plain"}', "")
+    assert gone != FAKE
+    monkeypatch.setitem(providers.ACPS, "fake", {**SPEC, "model": "m-plain", "acp": [sys.executable, "-c", gone]})
+    replies(monkeypatch, DONE)
+    assert started() == "m-fast"
+
+
+@pytest.mark.parametrize("before, now, runs", [(["m-fast"], ["m-fast", "m-plain"], "m-plain"), (["m-fast", "m-plain"], ["m-fast"], "m-fast")])
+def test_settings_marks_the_model_that_runs(monkeypatch, before, now, runs):
+    """The program's list changed since the last check: the entry's model is new in it, or gone from it."""
+    fake = FAKE if "m-plain" in now else FAKE.replace(', {"value": "m-plain", "name": "Plain"}', "")
+    monkeypatch.setitem(providers.ACPS, "fake", {**SPEC, "model": "m-plain", "acp": [sys.executable, "-c", fake]})
+    monkeypatch.setattr(providers, "IDS", ["fake"])  # GET /providers checks them all
+    monkeypatch.delenv("MOONWALK_MODEL", raising=False)
+    monkeypatch.delenv("MOONWALK_TOKEN", raising=False)
+    acp_cli.save_state("fake", check={"signed_in": True, "reason": "", "models": [{"id": m, "name": m} for m in before],
+                                      "current": {"id": "m-fast", "name": "m-fast"}, "at": 0})
+    providers.save_settings(provider="fake", models={})
+    replies(monkeypatch, DONE)
+    app = server.make_app()
+    providers.checking.clear()  # its check ends with this event loop
+
+    async def scenario():
+        async with TestClient(TestServer(app)) as c:
+            s = session()
+            s.model, s.provider_name = app[server.MODEL]["make"](s), lambda: "fake"
+            app[server.SESSIONS].add(s)
+            s.model.start(prime=False)
+            await ask(s, "what is open?")
+            await acp_cli.check("fake", providers.ACPS["fake"])
+            shown = (await (await c.get("/providers")).json())["current"]["model"], (await (await c.get("/providers/fake/models")).json())["current"]
+            app[server.SESSIONS].clear()
+            await s.model.close()
+            return s.model.model, *shown
+    assert asyncio.run(scenario()) == (runs, runs, runs)
 
 
 def test_the_agent_list_does_not_wait_for_the_program(monkeypatch, tmp_path):

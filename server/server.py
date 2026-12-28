@@ -3810,7 +3810,9 @@ def make_app(model_cls=None, telemetry_store=None):
 
     def in_use():
         planner = next((s.model for s in app[SESSIONS] if s.provider_name() == app[MODEL]["id"]), None)
-        return {**{k: app[MODEL][k] for k in ("id", "model")}, "resolved": getattr(planner, "resolved_model", None)}
+        # An ACP planner without a pick chooses from the program's list when it starts.
+        model = app[MODEL]["id"] in providers.ACPS and getattr(planner, "model", None) or app[MODEL]["model"]
+        return {"id": app[MODEL]["id"], "model": model, "resolved": getattr(planner, "resolved_model", None)}
     app[USE] = lambda name: providers.use(name, None, in_use, switch)
     app.add_routes(providers.routes(in_use, switch))
 
