@@ -14,7 +14,10 @@ final class ThingFinder {
     struct Pixels {
         var w: Int, h: Int, rgba: [UInt8]
         func cut(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> Pixels {
-            Pixels(w: w, h: h, rgba: (y..<y + h).flatMap { rgba[($0 * self.w + x) * 4..<($0 * self.w + x + w) * 4] })
+            Pixels(w: w, h: h, rgba: (y..<y + h).flatMap { (row: Int) -> ArraySlice<UInt8> in
+                let from = (row * self.w + x) * 4
+                return rgba[from..<from + w * 4]
+            })
         }
         /// The colour between pixels.
         @inline(__always) fileprivate static func at(_ p: UnsafePointer<UInt8>, _ w: Int, _ h: Int, _ x: Float, _ y: Float) -> RGB {

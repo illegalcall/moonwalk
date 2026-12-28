@@ -223,7 +223,8 @@ func aWaitForAnAnswerEndsWhenTheVideoMovesToADisplayOfAnotherSize(size: CGSize) 
         s.lookElsewhere()
     }
     try await Task.sleep(for: .milliseconds(500))
-    #expect(s.q.sync { s.elsewhere[2]?.glances.all.map(\.cells.count) } == [20 * 20 * 3])
+    let cells: [Int]? = s.q.sync { s.elsewhere[2]?.glances.all.map(\.cells.count) }
+    #expect(cells == [20 * 20 * 3])
 }
 
 @Test func thePictureOfASecondLookCountsOnceItsPlanReplacesTheWait() throws {

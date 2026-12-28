@@ -899,7 +899,10 @@ private func page(_ text: [CGRect]) throws -> CVPixelBuffer {
             let fill = pixel(CGPoint(x: card.minX + 6, y: card.midY))
             #expect(fill.r > 235 && fill.g > 235 && fill.b > 235, "\(name) card fill \(fill)")
             // The subtitle's last line is drawn, not cut.
-            let ink = (0..<60).flatMap { x in (0..<10).map { y in pixel(CGPoint(x: card.minX + 16 + CGFloat(x), y: card.maxY - 23 + CGFloat(y))).r } }
+            let ink = (0..<60).flatMap { (x: Int) -> [Int] in
+                let left = card.minX + 16 + CGFloat(x), top = card.maxY - 23
+                return (0..<10).map { (y: Int) -> Int in pixel(CGPoint(x: left, y: top + CGFloat(y))).r }
+            }
             #expect(ink.filter { $0 < 130 }.count > 30, "\(name) last line of \(shape.text)")
             // On the shaft, 10 pt back from the tip toward the card.
             let tip = arrowTip(toward: shape.frame, from: CGPoint(x: card.midX, y: card.midY))

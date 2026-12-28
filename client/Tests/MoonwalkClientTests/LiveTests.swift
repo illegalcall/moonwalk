@@ -913,7 +913,8 @@ func testHand(_ x: Double = 0.9, up: Set<Int> = [1, 2]) -> Hand {
             calm.append(abs(q.x - 0.5))
         }
     }
-    #expect(calm.reduce(0, +) < rough.reduce(0, +) * 0.6)
+    let calmSum: Double = calm.reduce(0, +), roughSum: Double = rough.reduce(0, +)
+    #expect(calmSum < roughSum * 0.6)
 }
 
 @MainActor @Test func pageSnapshotsContainOnlyThePageAndCurrentMarks() async throws {

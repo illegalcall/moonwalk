@@ -336,7 +336,10 @@ private func distance(_ a: CGRect, _ b: CGRect) -> CGFloat { hypot(a.midX - b.mi
         defer { o.clear() }
         o.follow(with: f)
         f.still("a", video(0), display: area720)  // so the order of drawing and frames does not matter
-        let edge = (0..<16).map { CGPoint(x: 200 + 90 * cos(CGFloat($0) * .pi / 8), y: 300 + 90 * sin(CGFloat($0) * .pi / 8)) }
+        let edge = (0..<16).map { (i: Int) -> CGPoint in
+            let turn = CGFloat(i) * .pi / 8
+            return CGPoint(x: 200 + 90 * cos(turn), y: 300 + 90 * sin(turn))
+        }
         var shape = OverlayShape(kind: .path, text: "Ball", points: edge, closed: true)
         shape.still = "a"
         o.show(.annotate([shape], ms: 0))

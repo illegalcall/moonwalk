@@ -164,7 +164,7 @@ struct MicOpeningTiming {
     var firstNonSilent: Double?
     var aec = false
     var prepared = false
-    private var reported = false
+    private(set) var reported = false
 
     mutating func buffer(at time: Double, nonSilent: Bool) -> Bool {
         guard let openedAt else { return false }
