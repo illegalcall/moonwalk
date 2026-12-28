@@ -11,7 +11,7 @@ Moonwalk is a Mac app that uses your Mac for you. You say or type what you want,
 ## Install
 
 1. Download `Moonwalk.dmg` below, open it and drag moonwalk onto Applications.
-2. Open moonwalk in Applications. macOS blocks it and says "“moonwalk” Not Opened". Click "Done".
+2. Open moonwalk in Applications. macOS blocks it and says "“moonwalk” Not Opened". Click "Done", not "Move to Trash".
 3. Open System Settings, click "Privacy & Security" and scroll down to "Security".
 4. Click "Open Anyway". The button is there for about an hour after step 2; if it is gone, open moonwalk again.
 5. Confirm that you want to open it and enter your Mac password.

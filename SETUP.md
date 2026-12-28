@@ -12,7 +12,7 @@ From an empty Mac to the first request. Some steps need Terminal: press Command+
 
 1. Download [Moonwalk.dmg](https://github.com/illegalcall/moonwalk/releases/latest/download/Moonwalk.dmg) and open it.
 2. Drag moonwalk onto Applications.
-3. Open moonwalk in your Applications folder. macOS blocks it and says "“moonwalk” Not Opened". Click "Done".
+3. Open moonwalk in your Applications folder. macOS blocks it and says "“moonwalk” Not Opened". Click "Done", not "Move to Trash".
 4. Open System Settings, click "Privacy & Security" and scroll down to "Security".
 5. Next to "“moonwalk” was blocked to protect your Mac", click "Open Anyway". The button is there for about an hour after step 3; if it is gone, open moonwalk again.
 6. macOS asks once more. Confirm that you want to open it and enter your Mac password.
