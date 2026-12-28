@@ -156,11 +156,16 @@ import Testing
     window.isReleasedWhenClosed = false
     window.contentView = host
     func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
-    /// What is selected in each view that takes the keys, after Select All.
+    /// What is selected in each view after Select All.
     func selected() -> [String] {
         views(host).compactMap {
-            guard $0.acceptsFirstResponder, window.makeFirstResponder($0) else { return nil }
-            window.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil)
+            // The text field that shows it in an app built with the SDK of macOS 26 takes no focus this way.
+            if let field = $0 as? NSTextField {
+                field.selectText(nil)
+            } else {
+                guard $0.acceptsFirstResponder, window.makeFirstResponder($0) else { return nil }
+                window.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil)
+            }
             defer { window.makeFirstResponder(nil) }
             return (window.firstResponder as? NSAccessibilityProtocol)?.accessibilitySelectedText()
         }

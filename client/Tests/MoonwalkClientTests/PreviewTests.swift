@@ -303,7 +303,8 @@ fetch('http://127.0.0.1:PORT/x').then(() => out('fetch', 'loaded'), () => out('f
         // Without a click of the user nothing leaves the page.
         web.used = -.infinity
         for id in ["file", "data", "mail", "tab"] { try await click(id) }
-        _ = try await pane.js("window.open('https://example.org/'); ''")
+        // Once the message is answered, the link before it was refused. Later it would use up the permission below.
+        _ = try await pane.js("window.open('https://example.org/'); alert('Refused'); ''")
         #expect(opened.isEmpty && names.isEmpty && chosen == 0)
 
         #expect(pane.window.contentView?.hitTest(CGPoint(x: 300, y: 100)) === web)  // clicks reach it itself
@@ -322,7 +323,7 @@ fetch('http://127.0.0.1:PORT/x').then(() => out('fetch', 'loaded'), () => out('f
         #expect(!web.inUse)
         _ = try await pane.js("alert('Ready'); ''")
         #expect(web.inUse)
-        #expect(opened == ["mailto:a@example.com", "https://example.com/", "https://example.org/"] && chosen == 1)
+        #expect(opened == ["mailto:a@example.com", "https://example.com/", "https://example.org/"] && chosen == 1, "\(opened) \(chosen)")
         for (id, text) in [("data", "hi"), ("blob", "ho")] {
             try await click(id)
             #expect(await until { (try? String(contentsOf: saved, encoding: .utf8)) == text })
