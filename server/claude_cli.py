@@ -1974,7 +1974,7 @@ class ClaudeCLI(LocalVoice):
         done = [(i, m) for i, m in self.history if not m.startswith("stopped") and m != "no reply"]
         return "".join(f'\n- "{i}": {m}' for i, m in done[-HISTORY:])
 
-    def turn(self, instruction, last, still=None):
+    def turn(self, instruction, last, still=None, page_snapshot=None):
         """The message for the next call; `still` is the screen now at native size, else the latest video frame is."""
         s = self.s
         dead = self.proc is None or (self.proc.done() and (
@@ -2117,6 +2117,8 @@ class ClaudeCLI(LocalVoice):
                              "which went to the middle:"}] + [
                     image(p) for p in clicked]
                 s.live_clicked.clear()
+        if not self.quiet and (page_snapshot is not None or "on" in getattr(s, "live", {})):
+            content += live.snapshot_content(page_snapshot or {"status": "unavailable"}, getattr(s, "live", {}))
         return content
 
 
@@ -2401,6 +2403,7 @@ class ClaudeCLI(LocalVoice):
             s.emit_status("waiting", "Waiting for your correction…")
             await asyncio.wait({s.objection})
         still = await (s.still(look=True) if look or s.no_hands else s.still()) if self.frames else None
+        page_snapshot = await s.page_snapshot() if self.frames and not self.quiet and s.live.get("on") else None
         self.go_on()
         at, instruction, version = time.monotonic(), " ".join(self.heard), self.heard_version
         self.asked_pointer = s.spoke_at(self.heard[-1]) or self.asked_pointer
@@ -2423,7 +2426,7 @@ class ClaudeCLI(LocalVoice):
         if last == "none" or self.uploaded < COMPACT_BYTES or self.last_input_tokens >= self.compact_at():
             self.take_copy()
         try:
-            task = await self.start_call(self.turn(instruction, last, still),
+            task = await self.start_call(self.turn(instruction, last, still, page_snapshot),
                                          lambda kind, obj, q=queue: kind in ("step", "text") and q.put_nowait(obj))
         finally:
             self.call_purpose = prev_purpose

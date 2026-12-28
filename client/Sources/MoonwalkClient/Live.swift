@@ -22,6 +22,7 @@ public struct LiveOrder: Equatable, Sendable {
     /// The page corrects the one that runs, whose drawn lines stay.
     var keeps = false
     var display: String?
+    var clear = false
 }
 
 struct LiveState: Equatable, Sendable {
@@ -41,6 +42,8 @@ struct LiveState: Equatable, Sendable {
     /// Why it ended, and whether that was a failure.
     var why: String?
     var failed = false
+    var generation = ""
+    var inkEpoch = 0
 }
 
 /// Runs one page over the screen with what it asked for: hands, the screen, the pointer, sound and words. The page
@@ -69,6 +72,7 @@ struct LiveState: Equatable, Sendable {
 
     private(set) var state = LiveState() { didSet { if state != oldValue { onState?(state) } } }
     private var panel: NSPanel?
+    private var clearPanel: NSPanel?
     private let ring: CAShapeLayer = {
         let l = CAShapeLayer()
         l.path = CGPath(ellipseIn: CGRect(x: -17, y: -17, width: 34, height: 34), transform: nil)
@@ -88,6 +92,7 @@ struct LiveState: Equatable, Sendable {
     private var camera: Camera?, capture: LiveScreen?, reader: HandReader?
     private var timer: Timer?, pointer: Timer?
     private var loaded = false, started = 0.0, pinged: Double?, answered = 0.0, waiting = 0, run = 0
+    private var clears = 0, viewGeneration = ""
     /// The camera is on, or would be without `senses`.
     private(set) var watchesHands = false
     private(set) var refusals = 0
@@ -120,6 +125,10 @@ struct LiveState: Equatable, Sendable {
     }
 
     func show(_ order: LiveOrder, screen: CGRect, done: @escaping @MainActor (Ended) -> Void) {
+        if order.clear {
+            guard state.on, loaded else { return done(.failed("no drawing page is ready")) }
+            return clearPage("Clear.", done)
+        }
         guard !order.html.isEmpty else {
             let was = state.on
             end("ended")
@@ -131,12 +140,13 @@ struct LiveState: Equatable, Sendable {
         }
         self.done?(.failed("another page came"))
         (self.order, self.done) = (order, done)
+        state.generation = UUID().uuidString
         if order.plan.uses.contains("hands") { openCamera() }
-        let run = run
+        let run = run, generation = state.generation, clears = clears
         Task {
             let kept = lines ? try? await view?.evaluateJavaScript("page._lines()") as? String : nil
-            guard self.run == run, self.state.on else { return }
-            await self.load(kept ?? nil)
+            guard self.run == run, self.state.on, self.state.generation == generation else { return }
+            await self.load(self.clears == clears ? kept ?? nil : nil, generation: generation)
         }
     }
 
@@ -162,6 +172,8 @@ struct LiveState: Equatable, Sendable {
         capture?.stop()
         ring.removeFromSuperlayer()
         panel?.orderOut(nil)
+        clearPanel?.orderOut(nil)
+        clearPanel = nil
         (camera, capture, panel, looks, reader, last, watchesHands) = (nil, nil, nil, nil, nil, nil, false)
         let d = delays.sorted()
         log("live: \"\(state.plan.title)\" ended: \(why)" + (d.isEmpty ? "" : ", \(Int(d[d.count / 2] * 1000)) ms median from \(d.count) inputs to the page"))
@@ -198,12 +210,13 @@ struct LiveState: Equatable, Sendable {
 
     // MARK: The page
 
-    private func load(_ lines: String?) async {
+    private func load(_ lines: String?, generation: String) async {
         let run = run
+        let clears = clears
         do {
             guard let rules = try await WKContentRuleListStore.default().compileContentRuleList(
                 forIdentifier: "moonwalk-offline", encodedContentRuleList: ArtifactWebView.offlineRules) else { throw CocoaError(.featureUnsupported) }
-            guard self.run == run else { return }
+            guard self.run == run, state.generation == generation else { return }
             closePage()
             let c = WKWebViewConfiguration()
             c.websiteDataStore = .nonPersistent()
@@ -217,6 +230,7 @@ struct LiveState: Equatable, Sendable {
             v.pageZoom = screen.width / order.size.width
             v.navigationDelegate = self
             view = v
+            viewGeneration = generation
         } catch {
             return end("the rules that keep the page offline did not compile: \(error.localizedDescription)", failed: true)
         }
@@ -228,7 +242,7 @@ struct LiveState: Equatable, Sendable {
         pointer?.invalidate()
         pointer = nil
         if let view { showPanel()?.addSubview(view) }
-        let back = lines.map { "<script>page._draw(\(Self.json($0)))</script>" } ?? ""
+        let back = (self.clears == clears ? lines : nil).map { "<script>page._draw(\(Self.json($0)))</script>" } ?? ""
         let shift = order.corner == .zero ? "" : "<style>body{transform:translate(\(-order.corner.x)px,\(-order.corner.y)px);overflow:visible}</style>"
         view?.loadHTMLString(Self.head + shift + back + order.html, baseURL: Self.address)
         started = CACurrentMediaTime()
@@ -272,6 +286,11 @@ struct LiveState: Equatable, Sendable {
     func receive(_ kind: String, _ value: Any?) {
         let now = CACurrentMediaTime()
         switch kind {
+        case "ink": showClear()
+        case "canvas": if wants.contains("hands") || wants.contains("pointer") { showClear() }
+        case "cleared":
+            clears += 1
+            state.inkEpoch += 1
         case "on":
             guard let what = value as? String, wants.insert(what).inserted else { return }
             if what == "hands" { openCamera() }
@@ -384,7 +403,103 @@ struct LiveState: Equatable, Sendable {
     }
 
     /// Words of the user, the whole sentence so far.
-    func heard(_ text: String, done: Bool) { give("heard", [text, done], may: false) }
+    func heard(_ text: String, done: Bool) {
+        let words = text.lowercased().split { !$0.isLetter }.joined(separator: " ")
+        if done, state.on, loaded, Self.clearWords.contains(words) {
+            clearPage(text) { [weak self] result in
+                if case .failed(let why) = result { self?.tell(why) }
+            }
+            return
+        }
+        give("heard", [text, done], may: false)
+    }
+
+    private static let clearWords: Set<String> = ["clear", "clear please", "please clear", "clear marks", "clear the marks",
+        "clear the board", "clear board", "clear the drawing", "clear my drawing", "clear the drawing board", "clear the canvas"]
+
+    @objc func clearMarks() {
+        clearPage { [weak self] result in
+            if case .failed(let why) = result { self?.tell(why) }
+        }
+    }
+
+    private func clearPage(_ text: String = "Clear.", _ done: @escaping @MainActor (Ended) -> Void) {
+        guard state.on, loaded, let view else { return done(.failed("no drawing page is ready")) }
+        clears += 1
+        state.inkEpoch += 1
+        view.evaluateJavaScript("page._clearUser(\(Self.json(text)))") { [weak self, weak view] value, error in
+            guard let self, self.state.on, self.view === view else { return done(.failed("the drawing page changed")) }
+            guard error == nil, let result = value as? [String: Any], result["failed"] as? Bool != true else {
+                return done(.failed("the page's Clear handler failed. Custom marks may remain"))
+            }
+            let custom = result["custom"] as? Int ?? 0, cleared = result["cleared"] as? Int ?? 0
+            if custom == 0 { return done(.ok("the drawing marks were cleared")) }
+            if cleared > 0 { return done(.ok("the drawing layer cleared. Cleared page canvases: \(cleared). Check for remaining custom marks.")) }
+            if result["tracked"] as? Bool == true { return done(.ok("the tracked drawing marks cleared. Custom canvases may still contain marks.")) }
+            if result["empty"] as? Bool == true { return done(.ok("the drawing layer and custom canvases are empty")) }
+            done(.failed(result["handled"] as? Bool == true
+                ? "the page's Clear handler ran. Custom canvas clearing is unverified"
+                : "the drawing layer cleared. The page has no Clear handler for its own canvases"))
+        }
+    }
+
+    private func showClear() {
+        guard shows, state.on, clearPanel == nil else { return }
+        let frame = CGRect(x: screen.maxX - 132, y: screen.minY + 90, width: 120, height: 32)
+        let control = clickThroughPanel(appKitRect(frame, primaryHeight: CGDisplayBounds(CGMainDisplayID()).height))
+        control.ignoresMouseEvents = false
+        control.contentView = NSButton(title: "Clear marks", target: self, action: #selector(clearMarks))
+        clearPanel = control
+        control.orderFrontRegardless()
+    }
+
+    /// Captures only this WebKit view and its ink, without reading another window.
+    func snapshot() async -> [String: Any] {
+        guard state.on else { return ["status": "closed"] }
+        let generation = state.generation, inkEpoch = state.inkEpoch
+        guard loaded, viewGeneration == generation, let view else { return ["status": "unavailable", "generation": generation] }
+        do {
+            for _ in 0..<3 {
+                let before = try await view.evaluateJavaScript("page._pauseInk();page._marks()") as? [String: Any] ?? [:]
+                let config = WKSnapshotConfiguration()
+                config.snapshotWidth = NSNumber(value: min(1280, view.bounds.width))
+                let picture = try await view.takeSnapshot(configuration: config)
+                let after = try await view.evaluateJavaScript("page._revision()") as? Int
+                _ = try? await view.evaluateJavaScript("page._resumeInk()")
+                guard state.on, self.view === view, state.generation == generation, state.inkEpoch == inkEpoch else { return ["status": "changed"] }
+                guard before["revision"] as? Int == after else { continue }
+                guard let jpeg = Self.jpeg(picture) else { break }
+                var result: [String: Any] = ["status": "ok", "generation": generation, "jpeg": jpeg,
+                    "ink_epoch": inkEpoch, "marks": before["status"] ?? "empty", "size": [order.size.width, order.size.height],
+                    "corner": [order.corner.x, order.corner.y], "revision": after ?? 0]
+                if let url = before["ink"] as? String, let data = Data(base64Encoded: String(url.split(separator: ",").last ?? "")),
+                   let ink = NSImage(data: data), let encoded = Self.jpeg(ink) { result["ink"] = encoded }
+                if before["status"] as? String == "visible", result["ink"] == nil { break }
+                return result
+            }
+        } catch { _ = try? await view.evaluateJavaScript("page._resumeInk()") }
+        return ["status": "unavailable", "generation": generation]
+    }
+
+    private static func jpeg(_ image: NSImage) -> String? {
+        let size = image.size, k = min(1, 1280 / max(size.width, size.height))
+        let width = max(1, Int(size.width * k)), height = max(1, Int(size.height * k))
+        guard let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        context.setFillColor(gray: 0.5, alpha: 1)
+        context.fill(rect)
+        context.draw(source, in: rect)
+        guard let result = context.makeImage() else { return nil }
+        let bitmap = NSBitmapImageRep(cgImage: result)
+        for quality in [0.75, 0.5, 0.25, 0.1] {
+            if let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: quality]), data.count <= 300_000 {
+                return data.base64EncodedString()
+            }
+        }
+        return nil
+    }
 
     /// An answer to `page.look`.
     func seen(_ answer: [String: Any]) { give("seen", answer, may: false) }
@@ -541,7 +656,7 @@ struct LiveState: Equatable, Sendable {
 
     static let api = #"""
     (() => {
-      let n = 0, c, g, logs = [], logging;
+      let n = 0, c, g, logs = [], logging, revision = 0, epoch = 0, cleared = false, restoring = false, frozen = false, held = [], quietClear = false;
       const [X, Y] = window.corner; delete window.corner;
       const moved = (o, k) => { for (const [x, y] of [['x', 'y'], ['to_x', 'to_y']]) { if (typeof o[x] === 'number') o[x] += k * X; if (typeof o[y] === 'number') o[y] += k * Y; } return o; };
       const on = {}, lines = {}, watch = {}, still = {}, post = (k, v) => webkit.messageHandlers.live.postMessage({k, v});
@@ -550,10 +665,20 @@ struct LiveState: Equatable, Sendable {
         if (c) return g;
         c = document.createElement('canvas'); c.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483000';
         const r = devicePixelRatio; c.width = innerWidth * r; c.height = innerHeight * r;
-        document.documentElement.append(c); g = c.getContext('2d'); g.scale(r, r); g.lineCap = g.lineJoin = 'round'; return g;
+        document.documentElement.append(c); post('ink'); g = c.getContext('2d'); g.scale(r, r); g.lineCap = g.lineJoin = 'round'; return g;
       };
       const run = (f, ...a) => { try { f(...a); } catch (e) { post('error', String(e)); } };
       const shown = t => requestAnimationFrame(() => requestAnimationFrame(() => post('shown', t)));
+      const clearInk = (host = false) => {
+        frozen = false; held = []; epoch++; revision++; cleared = true; restoring = false;
+        for (const k in lines) delete lines[k]; if (c) g.clearRect(0, 0, c.width, c.height);
+        if (!host && !quietClear) post('cleared');
+      };
+      const hasPixels = canvas => {
+        try { const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+          for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) return true; return false;
+        } catch { return null; }
+      };
       window.page = {
         on(k, f, o) {
           if (k === 'seen') { const g = f; f = a => { const now = performance.now(); g(a.error ? {id: a.id, error: a.error} : {id: a.id, answer: a.answer, now, at: now - a.age_ms}); }; }
@@ -564,16 +689,35 @@ struct LiveState: Equatable, Sendable {
         follow(r, f) { const id = ++n; watch[id] = f; post('follow', {id, region: area(r)}); },
         look(o) { o = JSON.parse(JSON.stringify(o)); if (o.region) o.region = area(o.region); post('look', o); },
         draw(key, x, y, o = {}) {
+          if (frozen || restoring) return void held.push(['draw', key, x, y, {...o}]);
           x -= X; y -= Y;
-          const g = ink(), p = lines[key], q = {x, y, color: o.color || '#38bdf8', width: o.width || 6};
-          if (p) {
+          const g = ink(), p = lines[key], q = {x, y, color: o.color || '#38bdf8', width: o.width || 6, erase: !!o.erase};
+          revision++; cleared = false; g.globalCompositeOperation = q.erase ? 'destination-out' : 'source-over';
+          if (p && p.erase === q.erase) {
             const m = {x: (p.x + x) / 2, y: (p.y + y) / 2}, a = p.m || p;
             g.strokeStyle = q.color; g.lineWidth = q.width; g.beginPath(); g.moveTo(a.x, a.y); g.quadraticCurveTo(p.x, p.y, m.x, m.y); g.stroke(); q.m = m;
           }
-          lines[key] = q;
+          if (!p || p.erase !== q.erase) { g.fillStyle = q.color; g.beginPath(); g.arc(x, y, q.width / 2, 0, Math.PI * 2); g.fill(); }
+          g.globalCompositeOperation = 'source-over'; lines[key] = q;
         },
-        lift(key) { const p = lines[key]; if (p && p.m) { g.strokeStyle = p.color; g.lineWidth = p.width; g.beginPath(); g.moveTo(p.m.x, p.m.y); g.lineTo(p.x, p.y); g.stroke(); } delete lines[key]; },
-        clear() { for (const k in lines) delete lines[k]; if (c) g.clearRect(0, 0, innerWidth, innerHeight); },
+        lift(key) { if (frozen || restoring) return void held.push(['lift', key]); const p = lines[key]; if (p && p.m) { revision++; g.globalCompositeOperation = p.erase ? 'destination-out' : 'source-over'; g.strokeStyle = p.color; g.lineWidth = p.width; g.beginPath(); g.moveTo(p.m.x, p.m.y); g.lineTo(p.x, p.y); g.stroke(); g.globalCompositeOperation = 'source-over'; } delete lines[key]; },
+        clear: clearInk,
+        _clearUser(text) {
+          const canvases = [...document.querySelectorAll('canvas')].filter(canvas => canvas !== c);
+          const before = canvases.map(hasPixels), tracked = c ? hasPixels(c) === true : false;
+          let handled = false, failed = false;
+          const invoke = f => { handled = true; try { f(); } catch { failed = true; } };
+          quietClear = true;
+          try {
+            for (const f of on.heard || []) invoke(() => f(text, true));
+            if (on.clear && on.clear.length) for (const f of on.clear) invoke(f);
+            else if (page.clear !== clearInk) invoke(() => page.clear());
+            else if (typeof clear === 'function') invoke(clear);
+          } finally { clearInk(true); quietClear = false; }
+          const after = canvases.map(hasPixels);
+          return {custom: canvases.length, handled, failed, tracked, empty: after.every(value => value === false),
+            cleared: canvases.filter((canvas, i) => before[i] === true && after[i] === false).length};
+        },
         tell(t) { post('tell', String(t)); },
         log(...t) {
           logs = [...logs.slice(-19), t.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join(' ').slice(0, 150)];
@@ -582,7 +726,21 @@ struct LiveState: Equatable, Sendable {
         end() { post('end'); },
         act(a) { post('act', JSON.stringify(moved({...a}, -1))); },
         _lines() { return c ? c.toDataURL() : null; },
-        _draw(u) { const i = new Image(); i.onload = () => { const g = ink(); g.globalCompositeOperation = 'destination-over'; g.drawImage(i, 0, 0, innerWidth, innerHeight); g.globalCompositeOperation = 'source-over'; }; i.src = u; },
+        _draw(u) { const e = epoch, i = new Image(); restoring = true;
+          i.onload = () => { if (epoch !== e) return; const g = ink(); g.globalCompositeOperation = 'destination-over'; g.drawImage(i, 0, 0, innerWidth, innerHeight); g.globalCompositeOperation = 'source-over'; revision++; restoring = false; if (!frozen) page._resumeInk(); };
+          i.onerror = () => { if (epoch === e) { restoring = false; if (!frozen) page._resumeInk(); } }; i.src = u; },
+        _pauseInk() { frozen = true; },
+        _resumeInk() { frozen = false; if (restoring) return; const calls = held; held = []; for (const [method, ...args] of calls) page[method](...args); },
+        _revision() { return restoring ? -1 : revision; },
+        _marks() {
+          const pixels = c && g.getImageData(0, 0, c.width, c.height).data;
+          let marked = false; if (pixels) for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) { marked = true; break; }
+          let ink;
+          if (marked) { const out = document.createElement('canvas'), k = Math.min(1, 1280 / Math.max(c.width, c.height));
+            out.width = Math.max(1, Math.round(c.width * k)); out.height = Math.max(1, Math.round(c.height * k));
+            out.getContext('2d').drawImage(c, 0, 0, out.width, out.height); ink = out.toDataURL(); }
+          return {revision: restoring ? -2 : revision, status: marked ? 'visible' : cleared ? 'cleared' : 'empty', ink};
+        },
         _seen(id, v) {
           if (Array.isArray(v) || v && v.things) (v.things || v).forEach(o => moved(o, 1)); else if (v && !v.b) moved(v, 1);
           if (v && v.b) { v.rgb = Uint8Array.from(atob(v.b), c => c.charCodeAt(0)); delete v.b; } if (v && (v.rgb || v.things)) still[id] = {v, at: performance.now()}; if (watch[id]) run(watch[id], v); },
@@ -594,6 +752,7 @@ struct LiveState: Equatable, Sendable {
       };
       // A still screen sends no new picture, and a page that skipped the last one would wait for ever.
       setInterval(() => { const now = performance.now(); for (const id in still) { const {v, at} = still[id]; if (now - at > (v.things ? 100 : 30)) run(watch[id], {...v, t: v.t + now - at, changed: 0}); } }, 16);
+      addEventListener('DOMContentLoaded', () => { if (document.querySelector('canvas')) post('canvas'); });
       addEventListener('error', e => post('error', e.message + ' line ' + e.lineno));
       addEventListener('unhandledrejection', e => post('error', String(e.reason)));
     })();

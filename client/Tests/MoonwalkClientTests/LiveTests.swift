@@ -399,19 +399,30 @@ private final class Unseen: NSWindow {
     let live = Live()
     var steps: [Command] = [], letGo: [Bool] = [], told: [String] = [], ended: Ended?
 
-    init(_ html: String, uses: [String] = [], steps: [String] = [], change: (Live) -> Void = { _ in }) async throws {
+    init(_ html: String, uses: [String] = [], steps: [String] = [], size: CGSize = page, corner: CGPoint = .zero, screen: CGRect = shown, change: (Live) -> Void = { _ in }) async throws {
         (live.shows, live.senses) = (false, false)
         change(live)
         live.onStep = { [unowned self] in self.steps.append($0) }
         live.onRelease = { [unowned self] in letGo.append($0) }
         live.onTell = { [unowned self] in told.append($0) }
-        show(html, uses: uses, steps: steps)
+        show(html, uses: uses, steps: steps, corner: corner, size: size, screen: screen)
         try await until { self.ended != nil }
     }
 
-    func show(_ html: String, uses: [String] = [], steps: [String] = [], keeps: Bool = false, corner: CGPoint = .zero) {
+    func show(_ html: String, uses: [String] = [], steps: [String] = [], keeps: Bool = false, corner: CGPoint = .zero, size: CGSize = page, screen: CGRect = shown) {
         ended = nil
-        live.show(LiveOrder(plan: LivePlan(title: "Test", how: "Look", uses: uses), steps: steps, html: html, size: page, corner: corner, keeps: keeps), screen: shown) { [unowned self] in ended = $0 }
+        live.show(LiveOrder(plan: LivePlan(title: "Test", how: "Look", uses: uses), steps: steps, html: html, size: size, corner: corner, keeps: keeps), screen: screen) { [unowned self] in ended = $0 }
+    }
+
+    private var snapshotWindow: Unseen?
+
+    func snapshot() async -> [String: Any] {
+        if snapshotWindow == nil {
+            snapshotWindow = Unseen(contentRect: live.view?.bounds ?? shown, styleMask: .borderless, backing: .buffered, defer: true)
+            snapshotWindow!.isReleasedWhenClosed = false
+        }
+        if let view = live.view, view.superview !== snapshotWindow!.contentView { snapshotWindow!.contentView!.addSubview(view) }
+        return await live.snapshot()
     }
 
     func js(_ code: String) async throws -> Any? { try await live.view?.evaluateJavaScript(code) }
@@ -903,4 +914,268 @@ func testHand(_ x: Double = 0.9, up: Set<Int> = [1, 2]) -> Hand {
         }
     }
     #expect(calm.reduce(0, +) < rough.reduce(0, +) * 0.6)
+}
+
+@MainActor @Test func pageSnapshotsContainOnlyThePageAndCurrentMarks() async throws {
+    let p = try await Page("<div style='position:fixed;inset:0;background:#103060;color:white'>Synthetic diagram</div>")
+    defer { p.live.end("test ended") }
+    let empty = await p.snapshot()
+    #expect(empty["status"] as? String == "ok")
+    #expect(empty["marks"] as? String == "empty" && empty["ink"] == nil)
+    _ = try await p.js("page.draw('a',200,100,{color:'#00ff00'});page.draw('a',500,100,{color:'#00ff00'});page.lift('a');0")
+    let first = await p.snapshot()
+    #expect(first["status"] as? String == "ok" && first["marks"] as? String == "visible")
+    #expect(first["ink"] != nil && first["jpeg"] as? String != empty["jpeg"] as? String)
+    #expect(!p.live.watchesHands)
+    p.live.heard("Clear.", done: false)
+    #expect((await p.snapshot())["marks"] as? String == "visible")
+    p.live.heard("Clear.", done: true)
+    let cleared = await p.snapshot()
+    #expect(cleared["marks"] as? String == "cleared" && cleared["ink"] == nil)
+    _ = try await p.js("page.lift('a');0")
+    #expect((await p.snapshot())["marks"] as? String == "cleared")
+    _ = try await p.js("page.draw('a',600,200);page.draw('a',700,200);page.lift('a');0")
+    let later = await p.snapshot()
+    #expect(later["marks"] as? String == "visible" && later["ink"] as? String != first["ink"] as? String)
+    p.live.clearMarks()
+    #expect((await p.snapshot())["marks"] as? String == "cleared")
+    if let path = ProcessInfo.processInfo.environment["MOONWALK_TEST_PAGE_SNAPSHOTS"] {
+        let result: [String: Any] = ["empty": empty, "first": first, "cleared": cleared, "later": later]
+        try JSONSerialization.data(withJSONObject: result).write(to: URL(filePath: path))
+    }
+}
+
+@MainActor @Test func pageClearCancelsPendingRestoresAndEraserEndpoints() async throws {
+    let p = try await Page("<p>Synthetic diagram</p>")
+    defer { p.live.end("test ended") }
+    _ = try await p.js("page.draw('a',100,100);page.draw('a',300,100);page.lift('a');window.saved=page._lines();page._draw(saved);page.clear();0")
+    try await Task.sleep(for: .milliseconds(100))
+    #expect((await p.snapshot())["marks"] as? String == "cleared")
+    _ = try await p.js("page.draw('dot',100,100,{width:8});page.lift('dot');page.draw('erase',100,100,{width:30,erase:true});page.lift('erase');0")
+    #expect((await p.snapshot())["marks"] as? String == "empty")
+    _ = try await p.js("page.draw('dot',100,100,{width:8});page.lift('dot');saved=page._lines();page.clear();page._draw(saved);page.draw('erase',100,100,{width:30,erase:true});page.lift('erase');0")
+    try await Task.sleep(for: .milliseconds(100))
+    #expect((await p.snapshot())["marks"] as? String == "empty")
+    _ = try await p.js("page.draw('a',200,200);page.clear();page.lift('a');0")
+    #expect((await p.snapshot())["marks"] as? String == "cleared")
+    _ = try await p.js("page.draw('a',400,200);page.lift('a');0")
+    #expect((await p.snapshot())["marks"] as? String == "visible")
+    p.live.heard("Clear the clipboard.", done: true)
+    #expect((await p.snapshot())["marks"] as? String == "visible")
+    var ended: Ended?
+    p.live.show(LiveOrder(clear: true), screen: shown) { ended = $0 }
+    try await p.until { ended != nil }
+    #expect(ended == .ok("the drawing marks were cleared"))
+    #expect(p.live.state.on)
+    #expect((await p.snapshot())["marks"] as? String == "cleared")
+}
+
+@MainActor @Test func pageSnapshotsRejectReplacementAndClosure() async throws {
+    let p = try await Page("<script>page.draw('a',10,10);page.draw('a',200,200)</script>")
+    let old = await p.snapshot()
+    let pending = Task {
+        let result = await p.snapshot()
+        return (result["status"] as? String, result["generation"] as? String)
+    }
+    await Task.yield()
+    p.show("<p>Replacement</p>")
+    let replaced = await pending.value
+    #expect(replaced.0 != "ok" || replaced.1 != p.live.state.generation)
+    try await p.until { p.ended != nil }
+    let new = await p.snapshot()
+    #expect(new["generation"] as? String != old["generation"] as? String)
+    #expect(new["marks"] as? String == "empty" && new["ink"] == nil)
+    let closing = Task { (await p.snapshot())["status"] as? String }
+    await Task.yield()
+    p.live.end("test ended")
+    #expect(await closing.value != "ok")
+    #expect((await p.snapshot())["status"] as? String == "closed")
+}
+
+@MainActor @Test func aSyntheticGestureClearsOnceAndInkResumesAfterSnapshots() async throws {
+    let p = try await Page("""
+        <script>
+        let inside = false; window.clears = 0;
+        page.on('hands', hands => {
+          const h = hands[0], clear = !!h && h.x > 800 && h.y < 100;
+          if (clear && !inside) { page.clear(); window.clears++; }
+          inside = clear;
+          if (!h || clear) return page.lift('hand');
+          page.draw('hand', h.x, h.y, {erase:h.fist, width:h.fist ? 40 : 6});
+        });
+        </script>
+        """)
+    defer { p.live.end("test ended") }
+    _ = try await p.js("page._in('hands',[{x:100,y:100}]);page._in('hands',[{x:300,y:100}]);page._in('hands',[]);0")
+    #expect((await p.snapshot())["marks"] as? String == "visible")
+    _ = try await p.js("page._in('hands',[{x:900,y:50}]);page._in('hands',[{x:900,y:50}]);0")
+    #expect(try await p.js("window.clears") as? Int == 1)
+    #expect((await p.snapshot())["marks"] as? String == "cleared")
+    _ = try await p.js("page._pauseInk();page.draw('a',200,200);page.clear();page._resumeInk();0")
+    #expect((await p.snapshot())["marks"] as? String == "cleared")
+    _ = try await p.js("window.stroke=()=>{page.draw('moving',500,300);page.draw('moving',700,300)};stroke();window.timer=setInterval(stroke,16);0")
+    #expect((await p.snapshot())["status"] as? String == "ok")
+    _ = try await p.js("clearInterval(timer);page.lift('moving');0")
+    #expect((await p.snapshot())["marks"] as? String == "visible")
+    #expect(try await p.js("page._revision() >= 0") as? Bool == true)
+}
+
+@Test func aClearPageCommandNeedsNoReplacementHTML() throws {
+    #expect(try parse(#"{"id":"c","action":"live","clear":true}"#) == .live(LiveOrder(clear: true)))
+}
+
+@MainActor @Test(arguments: ["closed", "paused", "idle", "locked"]) func pageSnapshotRequestsRespectSessionPermissions(boundary: String) async throws {
+    let p = try await Page("<p>Synthetic page</p>")
+    let s = testSession()
+    s.use(p.live)
+    defer { p.live.end("test ended") }
+    _ = try await p.js("window.requests=0;const pause=page._pauseInk;page._pauseInk=()=>{window.requests++;pause()};0")
+    s.q.sync {
+        s.locked = { false }
+        switch boundary {
+        case "closed": s.closed = true
+        case "paused": s.takenOver = true
+        case "idle": s.idle.wake(at: 0); s.idle.update(at: 20, active: false)
+        default: s.locked = { true }
+        }
+    }
+    receive(s, #"{"type":"live.snapshot","id":"synthetic"}"#)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(try await p.js("window.requests") as? Int == 0)
+    #expect(s.q.sync { !s.captureWanted && s.stream == nil })
+    s.q.sync { s.closed = true }
+}
+
+@MainActor @Test func pageSnapshotFailureResumesDrawing() async throws {
+    let p = try await Page("<p>Synthetic page</p>")
+    defer { p.live.end("test ended") }
+    _ = try await p.js("window.marks=page._marks;page._marks=()=>{throw Error('synthetic')};0")
+    #expect((await p.snapshot())["status"] as? String == "unavailable")
+    _ = try await p.js("page._marks=marks;page.draw('a',200,200);page.lift('a');0")
+    #expect((await p.snapshot())["marks"] as? String == "visible")
+}
+
+@MainActor @Test func pageSnapshotShowsBlackAndWhiteMarksOnTransparency() async throws {
+    let p = try await Page("<p>Synthetic page</p>")
+    defer { p.live.end("test ended") }
+    _ = try await p.js("page.draw('b',100,100,{color:'#000000',width:30});page.lift('b');page.draw('w',300,100,{color:'#ffffff',width:30});page.lift('w');0")
+    let snapshot = await p.snapshot()
+    let encoded = try #require(snapshot["ink"] as? String)
+    let bitmap = try #require(Data(base64Encoded: encoded).flatMap { NSBitmapImageRep(data: $0) })
+    let scale = Double(bitmap.pixelsWide) / 1000
+    func brightness(_ x: Int, _ y: Int) throws -> CGFloat {
+        try #require(bitmap.colorAt(x: Int(Double(x) * scale), y: Int(Double(y) * scale))?.usingColorSpace(.deviceRGB)).redComponent
+    }
+    #expect(try brightness(100, 100) < 0.1)
+    #expect(try brightness(300, 100) > 0.9)
+    #expect(try (0.3...0.7).contains(brightness(500, 100)))
+}
+
+@MainActor @Test func pageSnapshotFitsTheHTTPBodyLimit() async throws {
+    let p = try await Page("""
+        <canvas id=noise width=1000 height=500 style='width:100vw;height:100vh'></canvas>
+        <script>const g=noise.getContext('2d'), p=g.createImageData(1000,500);let n=7;
+        for(let i=0;i<p.data.length;i++) {n=(n*1664525+1013904223)>>>0;p.data[i]=i%4===3?255:n>>>24;}
+        g.putImageData(p,0,0);page.draw('a',100,100);page.draw('a',900,100);page.lift('a');</script>
+        """)
+    defer { p.live.end("test ended") }
+    let snapshot = await p.snapshot()
+    #expect(snapshot["status"] as? String == "ok")
+    #expect(try JSONSerialization.data(withJSONObject: snapshot).count < 900_000)
+}
+
+@MainActor @Test(arguments: ["heard", "clear", "override", "global"]) func customCanvasClearUsesThePagesHandler(hook: String) async throws {
+    let registration = [
+        "heard": "page.on('heard',(text,done)=>{if(done&&/clear/i.test(text))erase()})",
+        "clear": "page.on('clear',erase)", "override": "page.clear=erase", "global": "window.clear=erase"
+    ][hook]!
+    let p = try await Page("""
+        <canvas id=diagram width=1000 height=500></canvas><canvas id=marks width=1000 height=500></canvas>
+        <script>diagram.getContext('2d').fillRect(50,50,50,50);const g=marks.getContext('2d');window.calls=0;
+        const erase=()=>{window.calls++;g.clearRect(0,0,1000,500)};\(registration);</script>
+        """)
+    defer { p.live.end("test ended") }
+    for action in ["voice", "native", "planner"] {
+        _ = try await p.js("g.fillStyle='#00ff00';g.fillRect(100,100,100,10);0")
+        switch action {
+        case "voice": p.live.heard("Clear the board.", done: true)
+        case "native": p.live.clearMarks()
+        default:
+            var result: Ended?
+            p.live.show(LiveOrder(clear: true), screen: shown) { result = $0 }
+            try await p.until { result != nil }
+            guard case .ok(let detail) = result else { Issue.record("custom Clear failed"); return }
+            #expect(detail?.contains("Cleared page canvases: 1") == true)
+        }
+        #expect(try await p.js("g.getImageData(100,100,1,1).data[3]") as? Int == 0)
+        #expect(try await p.js("diagram.getContext('2d').getImageData(50,50,1,1).data[3]") as? Int == 255)
+    }
+    #expect(try await p.js("window.calls") as? Int == 3)
+}
+
+@MainActor @Test(arguments: ["none", "noop", "throw"]) func customCanvasWithoutAClearHookDoesNotReportSuccess(hook: String) async throws {
+    let handler = hook == "none" ? "" : "page.on('clear',()=>{\(hook == "throw" ? "throw Error('synthetic')" : "")})"
+    let p = try await Page("<canvas id=marks width=1000 height=500></canvas><script>marks.getContext('2d').fillRect(100,100,100,10);\(handler)</script>")
+    defer { p.live.end("test ended") }
+    var result: Ended?
+    p.live.show(LiveOrder(clear: true), screen: shown) { result = $0 }
+    try await p.until { result != nil }
+    guard case .failed(let why) = result else { Issue.record("unverified custom Clear reported success"); return }
+    #expect(why.contains(hook == "none" ? "no Clear handler" : hook == "noop" ? "unverified" : "failed"))
+    #expect(try await p.js("marks.getContext('2d').getImageData(100,100,1,1).data[3]") as? Int == 255)
+}
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["MOONWALK_TEST_LEGACY_PAGE"] != nil))
+func suppliedLegacyPageClearsItsOwnInkWithoutClearingTheDiagram() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MOONWALK_TEST_LEGACY_PAGE"])
+    let fixture = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: URL(filePath: path))) as? [String: Any])
+    let size = try #require(fixture["size"] as? [Double]), corner = try #require(fixture["corner"] as? [Double])
+    let html = try #require(fixture["html"] as? String)
+    let inkID = try #require(fixture["ink_id"] as? String), diagramID = try #require(fixture["diagram_id"] as? String)
+    let ids = String(decoding: try JSONSerialization.data(withJSONObject: [inkID, diagramID]), as: UTF8.self)
+    let p = try await Page(html, size: CGSize(width: size[0], height: size[1]), corner: CGPoint(x: corner[0], y: corner[1]), screen: CGRect(x: 0, y: 0, width: size[0], height: size[1]))
+    defer { p.live.end("test ended") }
+    _ = try await p.js("window.requestAnimationFrame=()=>0;window.testInk=document.getElementById(\(ids)[0]);window.testDiagram=document.getElementById(\(ids)[1]);0")
+    _ = await p.snapshot()
+    try await Task.sleep(for: .milliseconds(50))
+    let diagram = try await p.js("testDiagram.toDataURL()") as? String
+    let empty = await p.snapshot()
+    var first: [String: Any] = [:], later: [String: Any] = [:], cleared: [String: Any] = [:]
+    for (i, action) in ["voice", "native", "planner"].enumerated() {
+        _ = try await p.js("page._in('hands',[{x:\(size[0]*0.5),y:\(size[1]*0.5),up:{index:true,middle:true,ring:false,little:false},count:2}]);page._in('hands',[{x:\(size[0]*0.55),y:\(size[1]*0.55),up:{index:true,middle:true,ring:false,little:false},count:2}]);page._in('hands',[]);0")
+        #expect(try await p.js("testInk.getContext('2d').getImageData(0,0,testInk.width,testInk.height).data.some((n,i)=>i%4===3&&n>0)") as? Bool == true)
+        let marked = await p.snapshot()
+        #expect(marked["status"] as? String == "ok" && marked["ink"] == nil)
+        if i == 0 { first = marked } else { later = marked }
+        switch action {
+        case "voice": p.live.heard("Clear.", done: true)
+        case "native": p.live.clearMarks()
+        default:
+            var result: Ended?
+            p.live.show(LiveOrder(clear: true), screen: shown) { result = $0 }
+            try await p.until { result != nil }
+            guard case .ok = result else { Issue.record("legacy page Clear failed"); return }
+        }
+        cleared = await p.snapshot()
+        #expect(try await p.js("testInk.getContext('2d').getImageData(0,0,testInk.width,testInk.height).data.every((n,i)=>i%4!==3||n===0)") as? Bool == true)
+        #expect(try await p.js("testDiagram.toDataURL()") as? String == diagram)
+    }
+    if let output = ProcessInfo.processInfo.environment["MOONWALK_TEST_CUSTOM_SNAPSHOTS"] {
+        try JSONSerialization.data(withJSONObject: ["first": first, "later": later, "cleared": cleared, "empty": empty]).write(to: URL(filePath: output))
+    }
+}
+
+@MainActor @Test func trackedInkClearsOverACustomDiagramWithoutAFalseFailure() async throws {
+    let p = try await Page("""
+        <canvas id=diagram width=1000 height=500></canvas><script>
+        diagram.getContext('2d').fillRect(50,50,50,50);page.draw('a',200,200);page.draw('a',400,200);page.lift('a');</script>
+        """)
+    defer { p.live.end("test ended") }
+    var result: Ended?
+    p.live.show(LiveOrder(clear: true), screen: shown) { result = $0 }
+    try await p.until { result != nil }
+    guard case .ok(let detail) = result else { Issue.record("tracked ink Clear reported failure"); return }
+    #expect(detail?.contains("tracked drawing marks cleared") == true)
+    #expect((await p.snapshot())["marks"] as? String == "cleared")
+    #expect(try await p.js("diagram.getContext('2d').getImageData(50,50,1,1).data[3]") as? Int == 255)
 }

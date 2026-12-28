@@ -184,9 +184,9 @@ def instructions(monkeypatch):
     """Instruction line of every planner turn, in order."""
     seen, turn = [], claude_cli.ClaudeCLI.turn
 
-    def recording(self, instruction, last, still=None):
+    def recording(self, instruction, *args, **kwargs):
         seen.append(instruction)
-        return turn(self, instruction, last, still)
+        return turn(self, instruction, *args, **kwargs)
     monkeypatch.setattr(claude_cli.ClaudeCLI, "turn", recording)
     return seen
 

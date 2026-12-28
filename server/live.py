@@ -7,6 +7,7 @@ from safety import RISKY_TEXT, needs_review
 
 LOOP = Path(__file__).with_name("loop.html").read_text()
 MAX_PAGE = 100_000
+SNAPSHOT_TIMEOUT = 2.0
 OWN = ("wish", "loop", "page")  # of a live step, only for the server: the client gets them as part of "html"
 INPUTS = {"hands", "screen", "moving", "text", "pointer", "sound", "heard", "seen"}
 KINDS = re.compile(r"click|move|scroll|drag|press|key:.+")
@@ -25,7 +26,7 @@ page.on("text", lines => {}, {region:[x,y,w,h]}) the text that stands there, a f
 page.follow([x,y,w,h], b => {}) follows the thing that is there now: b is its box {x,y,w,h} in page pixels, null while it is out of sight
 page.on("pointer", p => {}) the mouse pointer {x,y,down}. page.on("sound", v => {}) how loud it is in the room, 0 silent, 0.5 normal speech, 1 very loud. page.on("heard", (text, done) => {}) what is being said, the whole sentence so far; done when it is over
 page.look({id, wish:"one sentence", answers:["word", ...], from:"screen"|"camera", region:[x,y,w,h]}) has you look yourself, for what only you can tell: what a thing is, what somebody does, what a text means; without "wish" it ends. At most 2 at once. page.on("seen", ({id, answer, at, now, error}) => {}) gives each new answer 1 to 2 s after it happened (at and now are times of performance.now()), so never use it for what has to move with the user. "answers":["number"] is a count, which comes as it grows: ask for the count so far. page.look({id, ask:"What did it say?"}) asks once about the last 10 s of the screen. Put "seen" in "uses"
-page.draw(key, x, y, {color, width}) adds a point to the line of that key; page.lift(key) ends it, so the next draw begins a new line; page.clear() removes all lines. Use these for drawing
+page.draw(key, x, y, {color, width, erase:false}) adds a point to the line of that key; page.lift(key) ends it, so the next draw begins a new line; page.clear() removes all lines. Use these for user drawing. Use erase:true to erase along a stroke. Call page.lift when a hand disappears or changes between drawing and erasing. Clear with page.clear(), also for a clear gesture. A custom canvas can register page.on('clear', () => {}) to clear its ink and reset stroke state. Clear also reaches registered heard handlers, an overridden page.clear, or a top-level clear function. Keep the diagram on a separate canvas. The host handles the final voice command "clear" and provides a native Clear marks button. HTML buttons cannot receive mouse clicks on this page. For a gesture button, test the fingertip coordinates and trigger once per gesture entry. Use {"action":"page","clear":true} to clear marks without replacing the page. Each planner turn requests current page pixels and a separate drawing layer. Acknowledge visible marks before explaining them. If the snapshot is missing, say that current marks are unavailable. Never claim that drawing is recorded.
 page.act({"action":"click","x":10,"y":10}) does a step of yours at once in the same pixels: click, move, scroll (dx, dy), drag, press and release (a held mouse button), key (keys). Name the kinds it may use in "steps", keys with the key, such as ["click","key:right"]; others are refused, and so is what goes beyond 100 keys or 60 clicks a second
 page.tell(text) gives you a new turn with that text, page.end() ends the page. A page runs on after you reply done. What is to go on, such as a game you play for the user, runs until it is over or the user says stop: never end it only to finish. page.log(...) keeps a line for you: your next turn has the last 20
 To change a page that is running, answer {"action":"page","change":[["old","new"], ...]}: each old is a piece of the page's text that is in it once, new takes its place. The page starts again with it, its lines stay. Send a whole new "html" only when most of it changes."""
@@ -43,6 +44,8 @@ def words(value, key):
 
 def parse(obj):
     """The fields of a live step. Raises ValueError."""
+    if obj.get("clear") is True:
+        return {"action": "live", "html": "", "clear": True}
     if (change := obj.get("change")) is not None:
         if not isinstance(change, list) or not change or not all(
                 isinstance(c, list) and len(c) == 2 and all(isinstance(t, str) for t in c) and c[0] for c in change):
@@ -143,7 +146,7 @@ def fill(step, page, view, screen, elements=None, picture=None, wish=None):
     that runs; a loop as the page that carries it out; a page beside the loop that runs, which has to do better first.
     `picture` gives what a loop learns its thing from, out of the picture the planner saw. `wish` is another one once the user
     said something new, and None when the loop has nothing left to do: then a page takes its place at once. Raises ValueError."""
-    if step.get("action") != "live" or step.get("html") == "":
+    if step.get("action") != "live" or step.get("html") == "" or step.get("clear"):
         return step
     here = {"size": size(view, screen), "corner": corner(view, screen)}
     order = step.pop("loop", None)
@@ -231,3 +234,65 @@ def ended(state):
     fix = (" Offer to open the camera settings (open_app System Settings, then Privacy & Security, Camera)."
            if "camera" in why else "")
     return f"{name(state)} ended: {why}. Tell me in one short line.{fix}"
+
+
+def check_snapshot(value):
+    import base64
+    import io
+    import math
+
+    import av
+
+    if not isinstance(value, dict) or value.get("status") not in ("ok", "closed", "changed", "unavailable"):
+        raise ValueError
+    if value["status"] != "ok":
+        return
+    if not isinstance(value.get("generation"), str) or value.get("marks") not in ("visible", "empty", "cleared"):
+        raise ValueError
+    if not numbers(value.get("size"), 2) or not numbers(value.get("corner"), 2):
+        raise ValueError
+    if not all(math.isfinite(n) for n in value["size"] + value["corner"]) or min(value["size"]) <= 0:
+        raise ValueError
+    if value["marks"] == "visible" and not value.get("ink"):
+        raise ValueError
+    for key in ("jpeg", "ink") if value.get("ink") else ("jpeg",):
+        if not isinstance(data := value.get(key), str) or len(data) > 900_000:
+            raise ValueError
+        try:
+            raw = base64.b64decode(data, validate=True)
+            if not raw.startswith(b"\xff\xd8"):
+                raise ValueError
+            with av.open(io.BytesIO(raw)) as source:
+                codec = source.streams.video[0].codec_context
+                if min(codec.width, codec.height) < 1 or max(codec.width, codec.height) > 1280:
+                    raise ValueError
+                next(source.decode(video=0))
+        except Exception as error:
+            raise ValueError from error
+
+
+def snapshot_content(snapshot, state):
+    """Labels current page pixels separately from the desktop and from the ink layer."""
+    from claude_cli import image
+
+    status = snapshot.get("status")
+    if status != "ok" or not state.get("on") or snapshot.get("generation") != state.get("generation"):
+        status = "closed" if not state.get("on") else status if status != "ok" else "changed"
+        return [{"type": "text", "text": f"Current live page snapshot: {status}. No current page pixels are attached. "
+                 "Do not infer current marks from earlier images. State this limit if asked about marks."}]
+    marks = snapshot["marks"]
+    text = (f"Current live page with its drawing layer follows. Drawing layer: {marks}. "
+            f"Page coordinates: size {snapshot['size']}, corner {snapshot['corner']}. "
+            "Page image pixels are separate from desktop action coordinates. Scale them to the page size before adding its corner. "
+            "These images contain only Moonwalk's page, even when another app is frontmost. "
+            "The desktop screenshot can omit this page. Gray replaces transparent areas. "
+            "Use these current images for questions about the page. Do not use earlier page images. ")
+    text += ("A second image shows only drawing marks from page.draw. Use it to distinguish marks from the page diagram. "
+             "Acknowledge the visible marks and describe their positions before explaining them. Do not invent their meaning."
+             if marks == "visible" else
+             "The tracked drawing layer has no marks. Say whether this layer is empty or cleared when asked. "
+             "Inspect the page image for marks on custom canvases. Their origin is not tracked. State any uncertainty about their origin.")
+    blocks = [{"type": "text", "text": text}, image(snapshot["jpeg"])]
+    if marks == "visible":
+        blocks += [image(snapshot["ink"])]
+    return blocks

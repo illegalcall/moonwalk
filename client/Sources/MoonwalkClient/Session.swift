@@ -1484,6 +1484,25 @@ public final class Session: NSObject, @unchecked Sendable {
             let changing = obj["changing"] as? Bool == true
             onLive { $0.prepare(plan, changing: changing, screen: d) }
         case "live.stop": onLive { $0.end("stopped") }
+        case "live.snapshot":
+            guard let id = obj["id"] as? String else { break }
+            guard !snapshotsSuppressed, noScreen() == nil else { break }
+            onLive { page in
+                Task {
+                    nonisolated(unsafe) let snapshot = await page.snapshot()
+                    self.q.async {
+                        guard !self.snapshotsSuppressed, self.noScreen() == nil,
+                              let to = URL(string: "live-snapshot?id=\(id)", relativeTo: self.url)?.absoluteURL,
+                              let body = try? JSONSerialization.data(withJSONObject: snapshot) else { return }
+                        var request = URLRequest(url: to, timeoutInterval: 2)
+                        request.httpMethod = "POST"
+                        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                        if let token = self.token { request.setValue(token, forHTTPHeaderField: "X-Moonwalk-Token") }
+                        request.httpBody = body
+                        URLSession.shared.dataTask(with: request).resume()
+                    }
+                }
+            }
         case "live.seen":
             nonisolated(unsafe) let answer = obj
             onLive { $0.seen(answer) }
@@ -1634,6 +1653,8 @@ public final class Session: NSObject, @unchecked Sendable {
         guard livePage != nil else { return }
         let l = state.live
         var m: [String: Any] = ["on": l.on, "ready": l.ready, "title": l.plan.title, "lost": l.lost, "failed": l.failed]
+        m["generation"] = l.generation
+        m["ink_epoch"] = l.inkEpoch
         (m["refused"], m["why"]) = (l.refused, l.why)
         send("live.state", m)
     }

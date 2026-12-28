@@ -215,6 +215,8 @@ def step_label(cmd, elements=None):
         d = str(cmd.get("display", ""))
         return f"Move {cmd.get('app') or 'window'} to " + (f"display {d}" if d.isdigit() else f"{d} screen")
     if action == "live":
+        if cmd.get("clear"):
+            return "Clear drawing marks"
         return "End what runs" if cmd.get("html") == "" else str(cmd.get("title") or "Start")
     if action == "move_mic":
         return "Move the mic"
@@ -379,6 +381,8 @@ class Session(Execution):
         self.pills, self.pills_at = [], 0.0
         # the client's last live.state, the live step of the page that runs, and the last lines of its log
         self.live, self.live_page, self.live_log = {}, None, ""
+        self.live_snapshots = {}
+        self.live_snapshot_lock = asyncio.Lock()
         self.live_coming = False  # the client was told of a page that has not come yet
         self.writing = {}  # the artifacts the client shows while they are written, by id
         self.live_task = None  # of a page or loop that clicks: its task and the request that runs it, see page_aside
@@ -555,6 +559,34 @@ class Session(Execution):
             del self.still_waiting[id]
             self.still_pending.discard(id)
             self.still_away.discard(id)
+
+    async def page_snapshot(self):
+        async with self.live_snapshot_lock:
+            return await self._page_snapshot()
+
+    async def _page_snapshot(self):
+        """Requests current page pixels once. No previous snapshot is retained."""
+        if not self.live.get("on"):
+            return {"status": "closed"}
+        generation = self.live.get("generation")
+        if not generation:
+            return {"status": "unavailable"}
+        id = uuid.uuid4().hex
+        waiting = asyncio.get_running_loop().create_future()
+        self.live_snapshots[id] = waiting
+        self.send({"type": "live.snapshot", "id": id})
+        try:
+            result = await asyncio.wait_for(waiting, live.SNAPSHOT_TIMEOUT)
+            if not self.live.get("on"):
+                return {"status": "closed"}
+            if (self.live.get("generation") != generation or result.get("generation") != generation
+                    or result.get("status") == "ok" and result.get("ink_epoch", 0) != self.live.get("ink_epoch", 0)):
+                return {"status": "changed"}
+            return result
+        except TimeoutError:
+            return {"status": "unavailable"}
+        finally:
+            self.live_snapshots.pop(id, None)
 
     def is_stt_source(self, track):
         return track is (self.stt_track if TEST_JOIN else self.stt_track or track)
@@ -1820,6 +1852,8 @@ class Session(Execution):
         if not typed:
             self.partial_shown = False
             self.send({"type": "transcript.final", "text": text})
+        if verdict == "keep" and self.live.get("on"):
+            verdict = "ask"
         if verdict == "keep":
             self._mid_task_reply = self.is_busy()
             try:
@@ -2958,7 +2992,7 @@ class Session(Execution):
             self.model._ax_cache = None
             self.ax_version += 1
         for step in steps:
-            if step["action"] == "live":
+            if step["action"] == "live" and not step.get("clear"):
                 self.loop_idle = self.live_coming = False
                 self.live_page, self.live_log = step if step["html"] else None, ""
                 self.live_begins(step)
@@ -3141,6 +3175,23 @@ async def post_session(request):
     await pc.setRemoteDescription(offer)
     await pc.setLocalDescription(await pc.createAnswer())
     return web.json_response({"sdp": pc.localDescription.sdp, "type": pc.localDescription.type})
+
+
+async def post_live_snapshot(request):
+    id = request.query.get("id")
+    session = next((s for s in request.app[SESSIONS] if id in s.live_snapshots), None)
+    if session is None:
+        return web.json_response({"message": "no pending page snapshot"}, status=404)
+    try:
+        result = await request.json()
+        live.check_snapshot(result)
+    except (ValueError, TypeError):
+        return web.json_response({"message": "invalid page snapshot"}, status=400)
+    waiting = session.live_snapshots.get(id)
+    if waiting is None or waiting.done():
+        return web.json_response({"message": "page snapshot expired"}, status=409)
+    waiting.set_result(result)
+    return web.json_response({"ok": True})
 
 
 async def post_still(request):
@@ -3426,6 +3477,7 @@ def make_app(model_cls=None, telemetry_store=None):
     app[SESSIONS] = set()
     app.router.add_post("/session", post_session)
     app.router.add_post("/still", post_still)
+    app.router.add_post("/live-snapshot", post_live_snapshot)
 
     async def switch(name, model, make, anew=False):
         out = claude_cli.outs.pop(name, None)  # then a new process reads the new sign-in, but not in the middle of a request

@@ -58,6 +58,7 @@ public struct Command: Decodable, Equatable, Sendable {
     public var size: [Double]?
     public var corner: [Double]?
     public var keeps: Bool?
+    public var clear: Bool?
     /// The screen.still the message names: the picture it was planned on.
     public var still: String?
 }
@@ -224,6 +225,7 @@ extension Command {
             }
             return .moveMic(move)
         case "live":
+            if clear == true { return .live(LiveOrder(clear: true)) }
             guard let html else { throw .invalid("live needs html") }
             guard html.isEmpty || size?.count == 2 && size!.allSatisfy({ $0 >= 1 && $0.isFinite }) && corner?.count ?? 2 == 2 else { throw .invalid("live needs the size of its page") }
             return .live(LiveOrder(plan: LivePlan(title: title ?? "", how: how ?? "", uses: uses ?? []), steps: steps ?? [], html: html,
