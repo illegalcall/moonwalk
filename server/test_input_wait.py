@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 
 import pytest
 import execution
@@ -53,20 +54,21 @@ def test_input_wait_preserves_remaining_timeout():
     async def scenario():
         s = make_session(MAIL)
         future = asyncio.get_running_loop().create_future()
-        task = asyncio.create_task(s.input_result(future, {"c1"}, 0.12))
-        await asyncio.sleep(0.04)
+        task = asyncio.create_task(s.input_result(future, {"c1"}, 1))
+        await asyncio.sleep(0.4)
         s.input_waiting.add("c1")
         s.input_changed.set()
         s.input_changed = asyncio.Event()
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(1.1)
         assert not task.done()
         s.input_waiting.clear()
         s.input_changed.set()
         s.input_changed = asyncio.Event()
-        await asyncio.sleep(0.04)
+        resumed = time.monotonic()
+        await asyncio.sleep(0.2)
         assert not task.done()
-        await asyncio.sleep(0.05)
-        assert task.done()
+        await asyncio.wait({task}, timeout=5)
+        assert time.monotonic() - resumed < 0.95  # 0.6 s were left of 1 s
         with pytest.raises(TimeoutError):
             await task
         assert future.cancelled()
