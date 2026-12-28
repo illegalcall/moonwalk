@@ -540,6 +540,8 @@ struct StepList: View {
     /// The way of the list's own last move, at first the one to its place when it opens; none once the user scrolls.
     @State private var way: ClosedRange<CGFloat>?
     @State private var probe = NSView()
+    /// Kept as state: a `ScrollViewProxy` can lose a scroll that comes right after the list opened, and reports nothing.
+    @State private var position = ScrollPosition()
     @State private var hidden = Hidden()
     private struct Hidden: Equatable { var above = false, below = false }
     private static let top: CGFloat = 2, bottom: CGFloat = 6
@@ -548,6 +550,8 @@ struct StepList: View {
     private var height: CGFloat { CGFloat(rows) * Look.stepRow + Self.top + Self.bottom }
     /// The running step, or the last one that ran.
     private var current: Int { steps.firstIndex { $0.status == .running } ?? steps.lastIndex { $0.status != .pending } ?? 0 }
+    /// Where the list stands with the running step in the middle.
+    private var place: CGFloat { max(0, min(middle(current) - height / 2, CGFloat(steps.count) * Look.stepRow + Self.top + Self.bottom - height)) }
     private func middle(_ step: Int) -> CGFloat { Self.top + (CGFloat(step) + 0.5) * Look.stepRow }
 
     /// The scroll view, unless the user has scrolled away from the step `old`. Its own position counts: on a busy Mac
@@ -559,61 +563,60 @@ struct StepList: View {
         return there ? scroll : nil
     }
 
-    private func follow(from old: Int, with reader: ScrollViewProxy) {
+    private func follow(from old: Int) {
         guard let scroll = followed(from: old) else { return }
         let y = scroll.contentView.bounds.minY
-        let to = max(0, min(middle(current) - height / 2, CGFloat(steps.count) * Look.stepRow + Self.top + Self.bottom - height))
+        let to = place
         way = min(y, to) - 2...max(y, to) + 2
         guard abs(to - y) > 1 else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { reader.scrollTo(current, anchor: .center) }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { position.scrollTo(y: to) }
     }
 
     var body: some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                ZStack(alignment: .top) {
-                    VStack(spacing: 0) {
-                        ForEach(steps) { step in StepRow(step: step, since: step.status == .running ? since : nil) }
-                    }
-                    .id(named)
-                    .transition(.asymmetric(insertion: .opacity.animation(Look.fade.delay(0.15)), removal: .opacity.animation(.easeOut(duration: 0.15))))
-                }
-                .animation(Look.fade, value: named)
-                .padding(.horizontal, 18).padding(.top, Self.top).padding(.bottom, Self.bottom)
-                .background { Probe(view: probe) }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .onScrollPhaseChange { was, new in
-                touched = new != .idle && new != .animating
-                if touched { way = nil }
-                // On a busy Mac a move that the next one overtakes can end at its own step.
-                if was == .animating, new == .idle, way != nil { DispatchQueue.main.async { follow(from: current, with: reader) } }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification)) {
-                if let scroll = $0.object as? NSScrollView, scroll == probe.enclosingScrollView { scrolled() }
-            }
-            .onScrollGeometryChange(for: Hidden.self) {
-                Hidden(above: $0.visibleRect.minY > 1, below: $0.visibleRect.maxY < $0.contentSize.height - 1)
-            } action: { hidden = $1 }
-            .mask {
+        ScrollView {
+            ZStack(alignment: .top) {
                 VStack(spacing: 0) {
-                    LinearGradient(colors: [hidden.above ? .clear : .black, .black], startPoint: .top, endPoint: .bottom).frame(height: Look.space(5))
-                    Color.black
-                    LinearGradient(colors: [.black, hidden.below ? .clear : .black], startPoint: .top, endPoint: .bottom).frame(height: Look.space(5))
+                    ForEach(steps) { step in StepRow(step: step, since: step.status == .running ? since : nil) }
                 }
+                .id(named)
+                .transition(.asymmetric(insertion: .opacity.animation(Look.fade.delay(0.15)), removal: .opacity.animation(.easeOut(duration: 0.15))))
             }
-            .frame(height: height)
-            .animation(Look.shape(reduceMotion: reduceMotion), value: height)
-            .onAppear {
-                way = 0...CGFloat.infinity
-                reader.scrollTo(current, anchor: .center)
+            .animation(Look.fade, value: named)
+            .padding(.horizontal, 18).padding(.top, Self.top).padding(.bottom, Self.bottom)
+            .background { Probe(view: probe) }
+        }
+        .scrollPosition($position)
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollPhaseChange { was, new in
+            touched = new != .idle && new != .animating
+            if touched { way = nil }
+            // On a busy Mac a move that the next one overtakes can end at its own step.
+            if was == .animating, new == .idle, way != nil { DispatchQueue.main.async { follow(from: current) } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification)) {
+            if let scroll = $0.object as? NSScrollView, scroll == probe.enclosingScrollView { scrolled() }
+        }
+        .onScrollGeometryChange(for: Hidden.self) {
+            Hidden(above: $0.visibleRect.minY > 1, below: $0.visibleRect.maxY < $0.contentSize.height - 1)
+        } action: { hidden = $1 }
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [hidden.above ? .clear : .black, .black], startPoint: .top, endPoint: .bottom).frame(height: Look.space(5))
+                Color.black
+                LinearGradient(colors: [.black, hidden.below ? .clear : .black], startPoint: .top, endPoint: .bottom).frame(height: Look.space(5))
             }
-            .onChange(of: steps.count, initial: true) { most = max(most, steps.count) }
-            .onChange(of: current) { old, _ in
-                guard followed(from: old) != nil else { return }
-                // After this update: with new rows in it, the list first goes back to the row it was at.
-                DispatchQueue.main.async { follow(from: old, with: reader) }
-            }
+        }
+        .frame(height: height)
+        .animation(Look.shape(reduceMotion: reduceMotion), value: height)
+        .onAppear {
+            way = 0...CGFloat.infinity
+            position.scrollTo(y: place)
+        }
+        .onChange(of: steps.count, initial: true) { most = max(most, steps.count) }
+        .onChange(of: current) { old, _ in
+            guard followed(from: old) != nil else { return }
+            // After this update: with new rows in it, the list first goes back to the row it was at.
+            DispatchQueue.main.async { follow(from: old) }
         }
     }
 }

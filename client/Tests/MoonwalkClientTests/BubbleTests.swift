@@ -429,7 +429,7 @@ private struct ResizedRow: View {
     #expect(outside.isEmpty)
 }
 
-/// On a busy Mac SwiftUI can report the end of a scroll with the position from before it. Here it reports no scroll at all.
+/// Once the user's scroll is over, the place of the scroll view alone says that the user is not at the running step.
 @MainActor @Test func theStepListAsksTheScrollViewWhereTheUserIs() async throws {
     let glass = HiddenGlass()
     func run(_ step: Int) { glass.model.state.received("agent.status", manySteps(40, running: step)) }
@@ -444,9 +444,10 @@ private struct ResizedRow: View {
     #expect(await rests(at: 24), "\(clip.bounds.minY)")
     run(26)
     #expect(await rests(at: 26), "\(clip.bounds.minY)")
-    try await Task.sleep(for: .milliseconds(300))
-    usleep(200_000)
-    clip.scroll(to: .zero)
+    try turnWheel(try #require(scroller(host)), by: Int32(clip.bounds.minY.rounded()))
+    #expect(await until { clip.bounds.minY < 2 }, "\(clip.bounds.minY)")
+    // Until the list has heard that the scroll is over: from then on only the place counts.
+    try await Task.sleep(for: .milliseconds(700))
     run(27)
     let moves = await until(1) { clip.bounds.minY > 855 }
     #expect(!moves, "goes on to step 27 although the user has scrolled away")
