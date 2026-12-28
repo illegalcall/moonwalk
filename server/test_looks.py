@@ -243,10 +243,13 @@ def test_looks_come_as_long_as_a_wait_lasts_and_the_next_wait_has_its_own(monkey
     assert "c1" in turn_texts(tmp_path)[4] and "not seen" in turn_texts(tmp_path)[4]
 
 
-@pytest.mark.parametrize("wait", [{"action": "wait", "ms": 2500}, {"action": "when", "seen": "change", "region": [0, 0, 50, 50], "ms": 9000},
+@pytest.mark.parametrize("wait", [{"action": "wait", "ms": 9000}, {"action": "when", "seen": "change", "region": [0, 0, 50, 50], "ms": 9000},
                                   {"action": "when", "seen": {"text": "Finished"}, "region": [0, 0, 50, 50], "ms": 60000}])
 def test_a_wait_that_is_still_right_lasts_through_all_looks(monkeypatch, tmp_path, wait):
-    s = play(monkeypatch, tmp_path, {"plan": [wait, CLICK]}, KEEP, KEEP, KEEP, DONE, lasts=2)
+    async def ends(s):
+        await reached(lambda: len(s.model.calls) == 4, 15)  # the plan and three looks
+        s.channel.fire()
+    s = play(monkeypatch, tmp_path, {"plan": [wait, CLICK]}, KEEP, KEEP, KEEP, DONE, during=ends)
     assert [a for p in steps(s) for a in p] == [wait["action"], "click"] and not sent(s, "plan.cancel")
     assert ["has waited" in t for t in turn_texts(tmp_path)] == [False, True, True, True, False]
 
