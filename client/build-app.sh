@@ -55,6 +55,7 @@ if [ "$(lipo -archs "$W/Versions/A/WebRTC")" != "$(uname -m)" ]; then
 fi
 for f in $(cd ../server && ls *.py *.html pyproject.toml uv.lock | grep -v '^test_\|^conftest'); do cp "../server/$f" "$C/Resources/server/$f"; done
 cp .build/checkouts/WebRTC/LICENSE.md "$C/Resources/WebRTC-LICENSE.md"
+cp ../LICENSE ../THIRD_PARTY.md "$C/Resources/"
 cat Sources/MoonwalkClient/Figure.swift icon.swift > "$TMP/icon.swift"
 swift "$TMP/icon.swift" "$TMP/Icon.xcassets"
 xcrun actool "$TMP/Icon.xcassets" --compile "$C/Resources" --platform macosx --minimum-deployment-target 26.0 \
@@ -88,6 +89,9 @@ if [ "${2:-}" = dmg ]; then
 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  $C/Resources/uv-LICENSE-APACHE
 1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3  $C/Resources/uv-LICENSE-MIT
 EOF
+  # Python packages stay out of the dmg: PyAV has GPL parts inside.
+  FOUND=$(find "$C" -name site-packages -o -name '*.dist-info' -o -name '*.whl' -o -name '*.so' -o -name '*.dylib')
+  [ -z "$FOUND" ] || { echo "Python packages in the app, no dmg built:"; echo "$FOUND"; exit 1; } >&2
 fi
 SIGN=$(resolve_sign_identity)
 echo "signing with identity: $SIGN"
@@ -117,6 +121,7 @@ if [ "${2:-}" = dmg ]; then
   mkdir "$TMP/dmg"
   cp -R "$APP" "$TMP/dmg/"
   cp read-me-first.txt "$TMP/dmg/Read me first.txt"
+  cp ../LICENSE ../THIRD_PARTY.md "$TMP/dmg/"
   ln -s /Applications "$TMP/dmg/Applications"
   hdiutil create -quiet -ov -volname Moonwalk -srcfolder "$TMP/dmg" -format UDZO "$TMP/Moonwalk.dmg"
   [ -z "$APPLE" ] || codesign --sign "$SIGN" --timestamp "$TMP/Moonwalk.dmg"
