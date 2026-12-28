@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Server tests
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The versions the app uses.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+          python-version: "3.14"
+      - run: uv run --frozen pytest
+        working-directory: server
+
+  # Tests that need a screen, a microphone or exact times skip themselves, see client/README.md.
+  client:
+    name: Client build and tests
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift build --build-tests
+      # These three make a real microphone unit.
+      - run: swift test --skip-build --skip 'aDeviceChangeKeepsTheIOUnit|otherSoundIsSetToFullWhenAUnit|aBrokenEngineIsReplacedOnce'

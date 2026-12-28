@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Tag fits the app's version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          version=$(sed -n 's/.*<key>CFBundleShortVersionString<\/key><string>\([^<]*\)<.*/\1/p' client/build-app.sh)
+          echo "tag $GITHUB_REF_NAME, app $version"
+          [ "$GITHUB_REF_NAME" = "v$version" ]
+
+  tests:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Build and draft release
+    needs: tests
+    runs-on: macos-26
+    timeout-minutes: 45
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the build number is the number of commits
+          persist-credentials: false
+      # Other repositories may sign ad hoc; macOS then asks for the permissions again after each update.
+      - name: Choose the signature
+        run: |
+          if [ -z "$SIGNING_P12" ] && [ "$GITHUB_REPOSITORY" = illegalcall/moonwalk ]; then echo "SIGNING_P12 is missing"; exit 1; fi
+          if [ -z "$SIGNING_P12" ]; then echo "MOONWALK_SIGN_IDENTITY=-" >> "$GITHUB_ENV"; exit; fi
+          cd "$RUNNER_TEMP"
+          keychain=$RUNNER_TEMP/release.keychain-db password=$(uuidgen)
+          base64 --decode <<< "$SIGNING_P12" > release.p12
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain" # stays unlocked during the build
+          security unlock-keychain -p "$password" "$keychain"
+          security import release.p12 -k "$keychain" -P "$SIGNING_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain"
+          sha1=$(security find-identity -p codesigning "$keychain" | awk '$1 == "1)" {print $2; exit}')
+          [ -n "$sha1" ]
+          echo "MOONWALK_SIGN_IDENTITY=$sha1" >> "$GITHUB_ENV"
+          rm release.p12
+        env:
+          SIGNING_P12: ${{ secrets.SIGNING_P12 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+      - name: Build
+        run: client/build-app.sh release dmg
+      - name: Check the dmg
+        run: |
+          mkdir "$RUNNER_TEMP/dmg"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$RUNNER_TEMP/dmg" client/dist/Moonwalk.dmg
+          cd "$RUNNER_TEMP/dmg"
+          app=moonwalk.app/Contents
+          codesign --verify --deep --strict --verbose=2 moonwalk.app
+          codesign --verify --strict "$app/Helpers/uv"
+          # Another certificate would cost every user the permissions.
+          [ "$MOONWALK_SIGN_IDENTITY" = - ] || codesign -d -r- moonwalk.app |
+            grep -F 'identifier "local.moonwalk.app" and certificate leaf = H"7b5c75914d346569dee17a48ca24556c0d5e2ee0"'
+          [ "$(lipo -archs "$app/MacOS/moonwalk")" = arm64 ]
+          [ "v$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$GITHUB_REF_NAME" ]
+          [ "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = "$((1000 + $(git -C "$GITHUB_WORKSPACE" rev-list --count HEAD)))" ]
+          ls LICENSE THIRD_PARTY.md "Read me first.txt" "$app"/Resources/{Assets.car,AppIcon.icns} "$app"/Resources/server/{server.py,uv.lock}
+          cd /
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+      - name: Draft the release
+        run: |
+          (cd client/dist && shasum -a 256 Moonwalk.dmg > Moonwalk.dmg.sha256)
+          { cat client/release-notes.md; printf '\nSHA-256 of Moonwalk.dmg: %s\n' "$(cut -d' ' -f1 client/dist/Moonwalk.dmg.sha256)"; } > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Moonwalk $GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md" client/dist/Moonwalk.dmg client/dist/Moonwalk.dmg.sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
