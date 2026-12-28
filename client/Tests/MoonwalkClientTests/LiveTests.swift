@@ -945,6 +945,30 @@ func testHand(_ x: Double = 0.9, up: Set<Int> = [1, 2]) -> Hand {
     }
 }
 
+@MainActor @Test(arguments: [false, true]) func clearMarksIsAccessibleAndClearsOnlyInk(custom: Bool) async throws {
+    let draw = custom ? "g.fillRect(100,100,100,10)" : "page.draw('a',100,100);page.draw('a',200,100);page.lift('a')"
+    let p = try await Page("""
+        <canvas id=diagram width=1000 height=500></canvas><canvas id=marks width=1000 height=500></canvas>
+        <script>diagram.getContext('2d').fillRect(50,50,50,50);const g=marks.getContext('2d');
+        const clear=()=>g.clearRect(0,0,1000,500);\(draw);</script>
+        """)
+    defer { p.live.end("test ended") }
+    let control = p.live.clearMarksPanel(NSRect(x: 0, y: 0, width: 120, height: 32))
+    defer { control.close() }
+    let button = try #require(control.contentView as? NSButton)
+    let cell = try #require(button.accessibilityChildren()?.first as? NSButtonCell)
+    #expect(!control.isVisible && !control.canBecomeKey && !control.ignoresMouseEvents)
+    #expect(control.isAccessibilityElement() && control.accessibilityRole() == .window)
+    #expect(cell.accessibilityTitle() == "Clear marks" && cell.accessibilityRole() == .button && cell.isAccessibilityElement())
+    #expect((await p.snapshot())["marks"] as? String == (custom ? "empty" : "visible"))
+    #expect(try await p.js("g.getImageData(100,100,1,1).data[3]") as? Int == (custom ? 255 : 0))
+    let diagram = try await p.js("diagram.toDataURL()") as? String
+    _ = cell.accessibilityPerformPress()
+    #expect((await p.snapshot())["marks"] as? String == "cleared")
+    #expect(try await p.js("g.getImageData(100,100,1,1).data[3]") as? Int == 0)
+    #expect(try await p.js("diagram.toDataURL()") as? String == diagram)
+}
+
 @MainActor @Test func pageClearCancelsPendingRestoresAndEraserEndpoints() async throws {
     let p = try await Page("<p>Synthetic diagram</p>")
     defer { p.live.end("test ended") }

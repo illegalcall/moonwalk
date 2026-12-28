@@ -446,11 +446,17 @@ struct LiveState: Equatable, Sendable {
     private func showClear() {
         guard shows, state.on, clearPanel == nil else { return }
         let frame = CGRect(x: screen.maxX - 132, y: screen.minY + 90, width: 120, height: 32)
-        let control = clickThroughPanel(appKitRect(frame, primaryHeight: CGDisplayBounds(CGMainDisplayID()).height))
-        control.ignoresMouseEvents = false
-        control.contentView = NSButton(title: "Clear marks", target: self, action: #selector(clearMarks))
+        let control = clearMarksPanel(appKitRect(frame, primaryHeight: CGDisplayBounds(CGMainDisplayID()).height))
         clearPanel = control
         control.orderFrontRegardless()
+    }
+
+    func clearMarksPanel(_ frame: NSRect) -> NSPanel {
+        let control = clickThroughPanel(frame)
+        control.setAccessibilityElement(true)
+        control.ignoresMouseEvents = false
+        control.contentView = NSButton(title: "Clear marks", target: self, action: #selector(clearMarks))
+        return control
     }
 
     /// Captures only this WebKit view and its ink, without reading another window.
