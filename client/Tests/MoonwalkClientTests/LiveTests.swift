@@ -330,18 +330,31 @@ private let clicker = #"{"type":"computer.plan","plan_id":"p","steps":[{"id":"l"
         for _ in 0..<30_000 { if await done() { return }; try await Task.sleep(for: .milliseconds(1)) }
         Issue.record("it never was \(moment)")
     }
+    nonisolated(unsafe) var stopped = false
+    if moment == "prepared" {
+        // Too short to wait for: the stop is sent from within it.
+        await MainActor.run {
+            let told = l.onState
+            l.onState = { state in
+                told?(state)
+                guard state.on, l.view == nil, !stopped else { return }
+                stopped = true
+                deliver(s, stop)
+            }
+        }
+    }
     if moment == "announced" {
         deliver(s, #"{"type":"live.plan","title":"Bell","how":"","uses":[]}"#)
     } else {
         deliver(s, clicker)
     }
     switch moment {
-    case "prepared": try await wait { l.state.on && l.view == nil }
+    case "prepared": try await wait { stopped }
     case "loading": try await wait { l.view != nil && !l.state.ready }
     case "running": try await r.until { clicks() > 0 }
     default: break
     }
-    deliver(s, stop)
+    if !stopped { deliver(s, stop) }
     try await r.until { s.q.sync { !s.state.live.on } }
     s.q.sync {}
     await MainActor.run { #expect(!l.state.on && l.view == nil) }

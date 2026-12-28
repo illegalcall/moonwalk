@@ -308,9 +308,13 @@ fetch('http://127.0.0.1:PORT/x').then(() => out('fetch', 'loaded'), () => out('f
 
         #expect(pane.window.contentView?.hitTest(CGPoint(x: 300, y: 100)) === web)  // clicks reach it itself
         web.used = CACurrentMediaTime() + 60
-        for id in ["file", "nowhere", "mail"] { try await click(id) }
+        for id in ["file", "nowhere"] { try await click(id) }
+        #expect(await until { chosen == 1 })
+        try await click("mail")
+        #expect(await until { opened.count == 1 })
         web.used = CACurrentMediaTime() + 60
         try await click("tab")
+        #expect(await until { opened.count == 2 })
         // One click, one link. An answered question counts as a click.
         web.used = CACurrentMediaTime()
         _ = try await pane.js("for (let i = 0; i < 5; i++) window.open('https://example.org/'); ''")
