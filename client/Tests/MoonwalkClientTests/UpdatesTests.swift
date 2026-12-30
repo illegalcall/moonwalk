@@ -1,4 +1,5 @@
 import Foundation
+import IOKit.pwr_mgt
 import Testing
 @testable import MoonwalkClient
 
@@ -50,4 +51,15 @@ import Testing
     c.island.model.state.mic = true
     #expect(c.applicationShouldTerminate(.shared) == .terminateCancel)
     #expect(c.applicationShouldTerminate(.shared) == .terminateNow, "the user can still quit")
+}
+
+@Test func anAppThatKeepsTheDisplayOnKeepsAnUpdateAway() {
+    let me = getpid()
+    #expect(!displayKeptOn { $0 == me })
+    var id: IOPMAssertionID = 0
+    #expect(IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "test" as CFString, &id) == kIOReturnSuccess)
+    #expect(displayKeptOn { $0 == me })
+    #expect(!displayKeptOn { _ in false })
+    IOPMAssertionRelease(id)
+    #expect(!displayKeptOn { $0 == me })
 }

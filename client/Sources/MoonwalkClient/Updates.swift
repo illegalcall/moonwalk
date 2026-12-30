@@ -86,11 +86,16 @@ func secondsWithoutInput() -> Double {
     CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
 }
 
-/// Whether an app keeps the display on, as a film, a call or a presentation does.
-func displayKeptOn() -> Bool {
-    var status: Unmanaged<CFDictionary>?
-    guard IOPMCopyAssertionsStatus(&status) == kIOReturnSuccess, let levels = status?.takeRetainedValue() as? [String: Int] else { return true }
-    return [kIOPMAssertPreventUserIdleDisplaySleep, kIOPMAssertionTypeNoDisplaySleep].contains { levels[$0 as String, default: 0] > 0 }
+/// Whether an app keeps the display on, as a film, a call or a presentation does. Services of macOS, which do it for hours, do not count.
+func displayKeptOn(isApp: (pid_t) -> Bool = { NSRunningApplication(processIdentifier: $0)?.activationPolicy == .regular }) -> Bool {
+    var list: Unmanaged<CFDictionary>?
+    guard IOPMCopyAssertionsByProcess(&list) == kIOReturnSuccess else { return true }
+    let held = list?.takeRetainedValue() as? [pid_t: [[String: Any]]] ?? [:]
+    return held.contains { pid, assertions in
+        isApp(pid) && assertions.contains {
+            [kIOPMAssertPreventUserIdleDisplaySleep, kIOPMAssertionTypeNoDisplaySleep].contains($0[kIOPMAssertionTypeKey] as? String ?? "")
+        }
+    }
 }
 
 /// When nothing has been in use for `rest`.
