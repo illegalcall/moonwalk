@@ -16,7 +16,7 @@ From an empty Mac to the first request. Some steps need Terminal: press Command+
 
 Apple has checked the app for malware.
 
-Moonwalk updates itself while you do not use it, or when you quit it. Settings has a switch for that. Versions 0.1.0 and older do not: quit Moonwalk, download it again and replace the app in Applications. If you had version 0.1.0, give the permissions once more: the app is signed differently now. When a permission is on, but Moonwalk says it is missing, section 7 has the fix.
+Moonwalk updates itself while you do not use it, or when you quit it. Settings has a switch for that. Version 0.1.0 does not: quit it, download Moonwalk again, replace the app in Applications and give the permissions once more, because the app is signed differently now. When a permission is on, but Moonwalk says it is missing, section 7 has the fix.
 
 ### Or build it from the code
 
@@ -38,7 +38,7 @@ client/build-app.sh
 open client/dist/moonwalk.app
 ```
 
-The build takes a few minutes the first time. You can move `client/dist/moonwalk.app` to your Applications folder.
+The build takes a few minutes the first time. You can move `client/dist/moonwalk.app` to your Applications folder. Your own build does not update itself.
 
 If you want to build it again later, run `client/setup-dev-cert.sh` once before the first build. It makes a certificate of your own in your keychain. It is trusted for signing programs on this Mac. Without it every build looks like a new app to macOS, and you have to give the permissions again.
 
