@@ -29,7 +29,7 @@ jobs:
     name: Build and draft release
     needs: tests
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 120 # Apple checks the app and the dmg one after the other
     environment: release
     permissions:
       contents: write
@@ -41,24 +41,39 @@ jobs:
       # Other repositories may sign ad hoc; macOS then asks for the permissions again after each update.
       - name: Choose the signature
         run: |
-          if [ -z "$SIGNING_P12" ] && [ "$GITHUB_REPOSITORY" = illegalcall/moonwalk ]; then echo "SIGNING_P12 is missing"; exit 1; fi
-          if [ -z "$SIGNING_P12" ]; then echo "MOONWALK_SIGN_IDENTITY=-" >> "$GITHUB_ENV"; exit; fi
+          if [ -z "$DEVELOPER_ID_P12" ] && [ "$GITHUB_REPOSITORY" != illegalcall/moonwalk ]; then
+            echo "MOONWALK_SIGN_IDENTITY=-" >> "$GITHUB_ENV"; exit
+          fi
+          for s in DEVELOPER_ID_P12 DEVELOPER_ID_PASSWORD APPLE_TEAM_ID NOTARY_APPLE_ID NOTARY_PASSWORD; do
+            [ -n "${!s}" ] || { echo "The secret $s is missing"; exit 1; }
+          done
           cd "$RUNNER_TEMP"
           keychain=$RUNNER_TEMP/release.keychain-db password=$(uuidgen)
-          base64 --decode <<< "$SIGNING_P12" > release.p12
+          base64 --decode <<< "$DEVELOPER_ID_P12" > release.p12
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings "$keychain" # stays unlocked during the build
           security unlock-keychain -p "$password" "$keychain"
-          security import release.p12 -k "$keychain" -P "$SIGNING_PASSWORD" -T /usr/bin/codesign
+          security import release.p12 -k "$keychain" -P "$DEVELOPER_ID_PASSWORD" -T /usr/bin/codesign
+          rm release.p12
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain"
-          sha1=$(security find-identity -p codesigning "$keychain" | awk '$1 == "1)" {print $2; exit}')
-          [ -n "$sha1" ]
-          echo "MOONWALK_SIGN_IDENTITY=$sha1" >> "$GITHUB_ENV"
-          rm release.p12
+          # build-app.sh signs for Apple only with the full name.
+          identity=$(security find-identity -v -p codesigning "$keychain" |
+            sed -n "s/.*\"\(Developer ID Application: .* ($APPLE_TEAM_ID)\)\"\$/\1/p" | head -1)
+          [ -n "$identity" ] || { echo "DEVELOPER_ID_P12 has no valid Developer ID Application certificate of the team"; exit 1; }
+          xcrun notarytool store-credentials release --apple-id "$NOTARY_APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --keychain "$keychain" <<< "$NOTARY_PASSWORD"
+          {
+            echo "MOONWALK_SIGN_IDENTITY=$identity"
+            echo "MOONWALK_NOTARY=release"
+            echo "MOONWALK_NOTARY_KEYCHAIN=$keychain"
+          } >> "$GITHUB_ENV"
         env:
-          SIGNING_P12: ${{ secrets.SIGNING_P12 }}
-          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
       - name: Build
         run: client/build-app.sh release dmg
       - name: Check the dmg
@@ -69,9 +84,18 @@ jobs:
           app=moonwalk.app/Contents
           codesign --verify --deep --strict --verbose=2 moonwalk.app
           codesign --verify --strict "$app/Helpers/uv"
-          # Another certificate would cost every user the permissions.
-          [ "$MOONWALK_SIGN_IDENTITY" = - ] || codesign -d -r- moonwalk.app |
-            grep -F 'identifier "local.moonwalk.app" and certificate leaf = H"7b5c75914d346569dee17a48ca24556c0d5e2ee0"'
+          if [ "$MOONWALK_SIGN_IDENTITY" != - ]; then
+            # Another team would cost every user the permissions.
+            ours="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and notarized"
+            dmg=$GITHUB_WORKSPACE/client/dist/Moonwalk.dmg
+            codesign --verify --strict -R="$ours and identifier \"local.moonwalk.app\"" moonwalk.app
+            codesign --verify --strict -R="$ours" "$dmg"
+            xcrun stapler validate moonwalk.app
+            xcrun stapler validate "$dmg"
+            # The source is checked too: with Gatekeeper off, spctl accepts everything.
+            spctl --assess --type execute -vv moonwalk.app 2>&1 | tee /dev/stderr | grep -Fxq 'source=Notarized Developer ID'
+            spctl --assess --type open --context context:primary-signature -vv "$dmg" 2>&1 | tee /dev/stderr | grep -Fxq 'source=Notarized Developer ID'
+          fi
           [ "$(lipo -archs "$app/MacOS/moonwalk")" = arm64 ]
           [ "v$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$GITHUB_REF_NAME" ]
           [ "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = "$((1000 + $(git -C "$GITHUB_WORKSPACE" rev-list --count HEAD)))" ]
@@ -81,6 +105,8 @@ jobs:
           ls "$app"/Resources/{Assets.car,AppIcon.icns,LICENSE,THIRD_PARTY.md,WebRTC-LICENSE.md,uv-LICENSE-APACHE,uv-LICENSE-MIT} "$app"/Resources/server/{server.py,uv.lock}
           cd /
           hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       - name: Draft the release
         run: |
           (cd client/dist && shasum -a 256 Moonwalk.dmg > Moonwalk.dmg.sha256)

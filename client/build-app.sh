@@ -3,6 +3,7 @@
 # With dmg also client/dist/Moonwalk.dmg, for a Mac without our tools: its app has uv inside.
 # For everybody's Mac: MOONWALK_SIGN_IDENTITY="Developer ID Application: NAME (TEAM)" MOONWALK_NOTARY=PROFILE client/build-app.sh release dmg
 # signs for Apple, has the app and the dmg notarized and checks both. PROFILE is made once with: xcrun notarytool store-credentials PROFILE
+# MOONWALK_NOTARY_KEYCHAIN is the keychain with PROFILE, if it is not in the login keychain.
 # Signing identity resolution:
 #   1. MOONWALK_SIGN_IDENTITY if set (use "-" to force ad-hoc signing)
 #   2. Auto-detected "Moonwalk Dev" code-signing certificate in the user's login keychain
@@ -99,11 +100,12 @@ APPLE= RIGHTS=
 case $SIGN in "Developer ID "*) APPLE="--timestamp --options runtime" RIGHTS="--entitlements moonwalk.entitlements";; esac
 notarize() {  # an app or a dmg; without MOONWALK_NOTARY nothing is sent
   [ -n "${MOONWALK_NOTARY:-}" ] || return 0
-  local file=$1 id
+  local file=$1 id login=(--keychain-profile "$MOONWALK_NOTARY" ${MOONWALK_NOTARY_KEYCHAIN:+--keychain "$MOONWALK_NOTARY_KEYCHAIN"})
   [ ! -d "$1" ] || { file=$TMP/app.zip; ditto -c -k --keepParent "$1" "$file"; }
-  xcrun notarytool submit "$file" --keychain-profile "$MOONWALK_NOTARY" --wait | tee "$TMP/notary.txt"
+  xcrun notarytool submit "$file" "${login[@]}" --wait | tee "$TMP/notary.txt" || true  # the log says why it was refused
   id=$(awk '$1 == "id:" {print $2; exit}' "$TMP/notary.txt")
-  xcrun notarytool log "$id" --keychain-profile "$MOONWALK_NOTARY"
+  [ -n "$id" ]
+  xcrun notarytool log "$id" "${login[@]}"
   grep -q "status: Accepted" "$TMP/notary.txt"
   xcrun stapler staple "$1"
   xcrun stapler validate "$1"
