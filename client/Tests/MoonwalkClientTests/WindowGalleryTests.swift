@@ -124,7 +124,7 @@ private let manyModels = ModelList(models: [
         ("settings-voice-new", size, main(.settings) { ($0.tab, $0.voiceID) = ("General", VoiceID(on: false, ready: false, trouble: false)) }),
         ("settings-voice-on", size, main(.settings) { ($0.tab, $0.voiceID) = ("General", VoiceID(on: true, ready: true, trouble: false)) }),
         ("settings-voice-trouble", size, main(.settings) { ($0.tab, $0.voiceID) = ("General", VoiceID(on: false, ready: false, trouble: true)) }),
-        ("settings-mac", size, main(.settings) { $0.tab = "On your Mac" }),
+        ("settings-mac", size, main(.settings) { ($0.tab, $0.hasUpdates) = ("On your Mac", true) }),
         ("settings-more", size, main(.settings) { $0.tab = "Permissions" }),
         ("models", CGSize(width: 380, height: 420), { AnyView(ModelPicker(list: manyModels) { _ in }.background(Look.Window.solid)) }),
         ("models-few", CGSize(width: 380, height: 420), { AnyView(ModelPicker(list: ModelList(models: Array(manyModels.models.dropFirst(2).prefix(3)))) { _ in }.background(Look.Window.solid)) }),
