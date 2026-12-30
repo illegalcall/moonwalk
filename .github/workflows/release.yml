@@ -75,7 +75,10 @@ jobs:
           [ "$(lipo -archs "$app/MacOS/moonwalk")" = arm64 ]
           [ "v$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$GITHUB_REF_NAME" ]
           [ "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = "$((1000 + $(git -C "$GITHUB_WORKSPACE" rev-list --count HEAD)))" ]
-          ls LICENSE THIRD_PARTY.md "Read me first.txt" "$app"/Resources/{Assets.car,AppIcon.icns} "$app"/Resources/server/{server.py,uv.lock}
+          [ "$(LC_ALL=C ls -A | tr '\n' ' ')" = ".DS_Store .background Applications moonwalk.app " ]
+          [ "$(readlink Applications)" = /Applications ]
+          python3 "$GITHUB_WORKSPACE/client/test-installer-window.py" .
+          ls "$app"/Resources/{Assets.car,AppIcon.icns,LICENSE,THIRD_PARTY.md,WebRTC-LICENSE.md,uv-LICENSE-APACHE,uv-LICENSE-MIT} "$app"/Resources/server/{server.py,uv.lock}
           cd /
           hdiutil detach -quiet "$RUNNER_TEMP/dmg"
       - name: Draft the release

@@ -118,12 +118,19 @@ rm -rf "$APP"
 mv "$TMP/moonwalk.app" "$APP"
 echo "built $PWD/$APP ($(du -sh "$APP" | cut -f1))"
 if [ "${2:-}" = dmg ]; then
-  mkdir "$TMP/dmg"
+  mkdir -p "$TMP/dmg/.background" "$TMP/mount"
   cp -R "$APP" "$TMP/dmg/"
-  cp read-me-first.txt "$TMP/dmg/Read me first.txt"
-  cp ../LICENSE ../THIRD_PARTY.md "$TMP/dmg/"
   ln -s /Applications "$TMP/dmg/Applications"
-  hdiutil create -quiet -ov -volname Moonwalk -srcfolder "$TMP/dmg" -format UDZO "$TMP/Moonwalk.dmg"
+  cp installer-window.tiff "$TMP/dmg/.background/window.tiff"
+  # The window's layout names its background by file number, so it is written into the mounted image.
+  hdiutil create -quiet -volname Moonwalk -fs HFS+ -srcfolder "$TMP/dmg" -format UDRW "$TMP/draft.dmg"
+  trap 'hdiutil detach -quiet -force "$TMP/mount" || true; rm -rf "$TMP"' EXIT
+  hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$TMP/mount" "$TMP/draft.dmg"
+  python3 installer-window.py "$TMP/mount"
+  rm -rf "$TMP/mount/.fseventsd"
+  hdiutil detach -quiet "$TMP/mount" || hdiutil detach -quiet -force "$TMP/mount"
+  trap 'rm -rf "$TMP"' EXIT
+  hdiutil convert -quiet "$TMP/draft.dmg" -format UDZO -o "$TMP/Moonwalk.dmg"
   [ -z "$APPLE" ] || codesign --sign "$SIGN" --timestamp "$TMP/Moonwalk.dmg"
   notarize "$TMP/Moonwalk.dmg"
   [ -z "${MOONWALK_NOTARY:-}" ] || spctl --assess --type open --context context:primary-signature -vv "$TMP/Moonwalk.dmg"
