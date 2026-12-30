@@ -80,6 +80,13 @@ def mark(step, res):
         step["detail"] = failure_note(res, step["label"])
 
 
+def has_settled(res):
+    """Whether the client saw the screen come to rest after the step with this result. Not when nothing changed, as the
+    effect can still come, and not while a page loads."""
+    return bool(res.get("ok") and "settle_ms" in res and res.get("changed") is not False
+                and (res.get("load") or {}).get("state") != "loading")
+
+
 def new_name(now, before):
     """The name of an element of `now` that `before` lacks. A button that only changed its label is not new."""
     names, places = {e.get("name") for e in before.values()}, {str((e.get("role"), e.get("frame"))) for e in before.values()}

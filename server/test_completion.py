@@ -1,8 +1,12 @@
 import asyncio
+import json
+import time
 
 import pytest
 
 import claude_cli
+import server
+from results import has_settled
 from test_claude_cli import MAIL, make_session, run
 from test_plan import plan_session, sent, turns
 
@@ -62,6 +66,51 @@ def test_observation_waits_for_new_state(monkeypatch):
         s.ax_version += 1
         assert await task
     asyncio.run(scenario())
+
+
+def observed_in(s, settled, *events):
+    """Seconds observe_after takes; each event is (seconds until it, message from the client or None for the same video frame again)."""
+    async def scenario():
+        loop, t = asyncio.get_running_loop(), time.monotonic()
+        for at, msg in events:
+            loop.call_later(at, *((s.on_message, json.dumps(msg)) if msg else (setattr, s, 'frame', server.Frame(None, t, 1))))
+        assert await claude_cli.ClaudeCLI.observe_after(s.model, s.frame, s.ax_version, settled)
+        return time.monotonic() - t
+    return asyncio.run(scenario())
+
+
+def test_a_settled_screen_is_not_waited_for_until_its_frame_comes_again():
+    assert 0.15 < observed_in(make_session(MAIL), True, (0.8, None)) < 0.6
+    assert observed_in(make_session(MAIL), False, (0.8, None)) > 0.75
+
+
+def test_a_change_announced_after_a_settled_step_is_waited_for():
+    s = make_session(MAIL)
+    new = {'type': 'ax.diff', 'added': [{'id': 'e90', 'role': 'AXStaticText', 'name': 'Not sent'}]}
+    assert observed_in(s, True, (0.05, {'type': 'ax.activity'}), (0.4, new)) > 0.35
+    assert 'e90' in s.ax and s.model.sent_ax_version is None
+
+
+@pytest.mark.parametrize('result,settled', [
+    ({'ok': True, 'settle_ms': 310}, True), ({'ok': True, 'settle_ms': 310, 'load': {'state': 'done', 'ms': 900}}, True),
+    ({'ok': True, 'settle_ms': 310, 'load': {'state': 'loading'}}, False), ({'ok': True, 'settle_ms': 310, 'changed': False}, False),
+    ({'ok': True}, False), ({'ok': False, 'settle_ms': 310}, False)])
+def test_has_settled(result, settled):
+    assert has_settled(result) is settled
+
+
+@pytest.mark.parametrize('stills', [True, False])
+def test_only_a_client_that_sends_stills_shortens_the_wait(monkeypatch, tmp_path, stills):
+    s = plan_session(monkeypatch, tmp_path, [
+        {'plan': [{'action': 'click', 'target': 'e1'}]}, {'done': True, 'message': 'Opened it', 'outcome': 'changed'}])
+    s.sends_stills, asked = stills, []
+
+    async def observe_after(frame, version, settled):
+        asked.append(settled)
+        return True
+    s.model.observe_after = observe_after
+    asyncio.run(run(s, 'open it'))
+    assert asked == [stills]
 
 
 def test_restart_drops_cache_and_old_reply(monkeypatch):

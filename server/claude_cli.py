@@ -30,7 +30,7 @@ from pictures import (FINE_TILES, LONG_EDGE, PICTURE_LONG_EDGE, View, crop, cut,
 from pictures import MAX_IMAGE_TOKENS, jpeg  # noqa: F401  for eyes.py and models.py
 from quote import quote
 from replies import MAX_POINTS, ReplyScanner, _reply, parse_choices, parse_points, points_text
-from results import (_inside, _same, carried_out, describe_plan, describe_result, displays_note, failure_note, look_limit, mark_plan, new_name,
+from results import (_inside, _same, carried_out, describe_plan, describe_result, displays_note, failure_note, has_settled, look_limit, mark_plan, new_name,
                       says_more, shows_result, still_there, unchecked_drag, windows_note)
 from server import FIELD_ROLES, LOCAL_ACTIONS, is_password, first_since, percentiles, report_task, step_label
 from steps import (MAX_TIMES, TIMED, _hold, _num, _region, _selector, _times, by_field, can_send, check_check, drop_empty_contains, goes_with,
@@ -88,6 +88,10 @@ MAX_PIECES = 4  # sharp pieces in one turn
 WATCH_LONG_EDGE = 1024  # pictures of a watch step
 MISSED = re.compile(r"failed|refused|not run|no change|did not|not found", re.I)
 OBSERVATION_TIMEOUT_S = 2
+# After a step the client saw settle, only an element list that is on its way can still bring news: it follows a change by
+# up to about 0.1 s and the time to read the window. A still screen sends no news, only its last video frame again after 0.5 to 1 s.
+SETTLED_S = 0.2
+AX_DUE_S = 0.5  # how long an announced change of the elements may take to come
 # While a wait or a check runs, the planner is asked whether it still fits: so long after its start, and after each answer.
 LOOKS_S = (2, 8)
 LOOK_LEFT_S = 1  # but not when it ends by itself this soon
@@ -1050,19 +1054,23 @@ class ClaudeCLI(LocalVoice):
         self.history_note = ""
         self.s.reply = None
 
-    async def observe_after(self, frame, version):
+    async def observe_after(self, frame, version, settled=False):
         """Waits for screen state received after the last action. A screen that did not move sends none, so after
-        OBSERVATION_TIMEOUT_S the task goes on with the state as it is. False only when the client is gone."""
-        deadline = time.monotonic() + OBSERVATION_TIMEOUT_S
+        OBSERVATION_TIMEOUT_S the task goes on with the state as it is, and after SETTLED_S when the client saw the screen
+        settle and no change of the elements is announced. False only when the client is gone."""
+        start = time.monotonic()
+        deadline = start + OBSERVATION_TIMEOUT_S
         while self.s.frame is frame and self.s.ax_version == version:
             if self.s.takeover.is_set():
                 raise Interrupted("user takeover")
             if self.s.closed or not (self.s.channel and self.s.channel.readyState == "open"):
                 return False
-            if time.monotonic() >= deadline:
-                return True
+            now = time.monotonic()
+            if now >= deadline or settled and now - start >= SETTLED_S and now - self.s.ax_due >= AX_DUE_S:
+                break
             await asyncio.sleep(0.01)
-        self.sent_ax_version = None
+        else:
+            self.sent_ax_version = None
         return True
 
     def abort(self):
@@ -2668,7 +2676,7 @@ class ClaudeCLI(LocalVoice):
         # How each plan of this instruction went, for a call that starts over in a new process.
         progress = [] if last == "none" else [last]
         stalls, earlier = 0, []  # earlier: the steps of the plans before this one
-        observation = None
+        observation, rested = None, False  # rested: the client saw the screen settle after the last step
         told_runs = False  # that its loop still runs, since its last plan
         result, asked_again = "", False  # a "finish" not told yet, because more words came
         seen = {}  # going_round's counts
@@ -2677,7 +2685,7 @@ class ClaudeCLI(LocalVoice):
                     and not self.copy and not (self.compact_task and not self.compact_task.done()):
                 self.compact_task = s.spawn(self.compact(during_task=True))
             if observation is not None:
-                if not await self.observe_after(*observation):
+                if not await self.observe_after(*observation, rested):
                     return self.say("stopped: the connection to the Mac was lost after the last step. "
                                     + self.done_so_far() + 'Say "keep going" once it is back.')
                 observation = None
@@ -2758,7 +2766,7 @@ class ClaudeCLI(LocalVoice):
 
             async def carry_out(steps):
                 """Runs the steps as one plan. False when the task ends or is put aside here."""
-                nonlocal sent, results, ids, end, observation, n, before, acted_at, known, ran_at, once
+                nonlocal sent, results, ids, end, observation, rested, n, before, acted_at, known, ran_at, once
                 if s.no_hands and any(st["action"] not in LOCAL_ACTIONS for st in steps):
                     s.needs_hands = True  # it waits for the mouse and keyboard, see ParallelJob
                     return False
@@ -2825,6 +2833,7 @@ class ClaudeCLI(LocalVoice):
                     # An answer has settled when its step ends.
                     if (last_step := p_sent[-1]["action"]) not in ("wait", "screenshot", *DRAWING) and p_sent[-1].get("seen") != "answer":
                         observation = (s.frame, s.ax_version) if last_step not in ("create_artifact", "open_artifact", "read_text", "history", "live") else None
+                        rested = s.sends_stills and has_settled(p_results[-1])
                     s.emit_status("acting", f"Done: {shown[-1]['label']}")
                 return True
 
@@ -2998,7 +3007,7 @@ class ClaudeCLI(LocalVoice):
                     return self.succeed(parsed["message"] or "done", points=parsed.get("points"), choices=parsed.get("choices"))
                 self.ran = None  # not streamed: whole_plan runs it, so it is not cached
                 last = await self.whole_plan(parsed["plan"], frame)
-                observation = (s.frame, s.ax_version)
+                observation, rested = (s.frame, s.ax_version), False
                 if last is None:
                     return
                 if stuck := self.going_round(seen, screen, look, *self.tried, elements):
@@ -3050,7 +3059,7 @@ class ClaudeCLI(LocalVoice):
                 i, step = held
                 self.ran = None  # a held step is not replayed
                 last = await self.held_step(step, frame, last, n - i)
-                observation = (s.frame, s.ax_version)
+                observation, rested = (s.frame, s.ax_version), False
                 if last is None:
                     return
                 if sent:

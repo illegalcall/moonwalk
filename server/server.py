@@ -406,6 +406,7 @@ class Session(Execution):
         self.activity = 0  # bumped on every snapshot, diff or ax.activity
         self.activity_at = 0.0  # time.monotonic() of the last one
         self.activity_sent = 0  # activity when the last command was sent
+        self.ax_due = 0.0  # time.monotonic() of an ax.activity whose snapshot or diff has not come
         self.takeover = asyncio.Event()
         self.pending = {}
         self.input_waiting = set()
@@ -672,6 +673,7 @@ class Session(Execution):
         if kind in ("ax.snapshot", "ax.diff", "ax.activity"):
             self.activity += 1
             self.activity_at = time.monotonic()
+            self.ax_due = self.activity_at if kind == "ax.activity" else 0.0
         if kind == "ax.activity":
             pass
         elif kind == "pointer":
