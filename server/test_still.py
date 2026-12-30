@@ -265,7 +265,7 @@ def test_only_what_the_planner_wrote_names_its_picture(monkeypatch, tmp_path):
         await s.run_command({"action": "click", "target": "e6"}, None, via="plan")
         await s.model.close()
     asyncio.run(go())
-    assert [m["still"] for m in sent(s, "computer.plan")] == asks[:1] and len(asks) == 2
+    assert [m["still"] for m in sent(s, "computer.plan")] == asks[:1] and len(asks) == 3  # the third holds back the second reply
     scroll, click = sent(s, "computer.commands")
     assert scroll["commands"][0]["action"] == "scroll" and "still" not in scroll
     assert click["still"] == asks[1]

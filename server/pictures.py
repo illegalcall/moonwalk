@@ -227,6 +227,18 @@ def changed_places(a, b):
     return np.abs(gray(a) - gray(b)).reshape(rows, 16, cols, 16).max((1, 3)) > 40
 
 
+def differ(a, b):
+    """Whether two uncompressed pictures of the screen show anything different."""
+    import numpy as np
+    if (a.width, a.height) != (b.width, b.height):
+        return True
+
+    def gray(f):
+        f = f.reformat(format="gray")
+        return np.frombuffer(f.planes[0], np.uint8).reshape(f.height, -1)[:, :f.width].astype(np.int16)
+    return bool((np.abs(gray(a) - gray(b)) > 8).any())
+
+
 def step_showed(before, after):
     """Whether the steps between two turns changed the screen. Each turn is (picture at its start, video frames of the
     time Claude thought); places that change in those frames, like a clock, a caret or a video, do not count."""

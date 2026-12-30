@@ -25,7 +25,7 @@ import memory
 import stt_correct
 import telemetry
 from local_voice import DICTATION_GAP_S, LocalVoice, new_local
-from pictures import (FINE_TILES, LONG_EDGE, PICTURE_LONG_EDGE, View, crop, cut, encode_frame, image, is_canvas_context, lost_tiles,
+from pictures import (FINE_TILES, LONG_EDGE, PICTURE_LONG_EDGE, View, crop, cut, differ, encode_frame, image, is_canvas_context, lost_tiles,
                       names_element, should_crop_window, step_showed)
 from pictures import MAX_IMAGE_TOKENS, jpeg  # noqa: F401  for eyes.py and models.py
 from quote import quote
@@ -88,9 +88,10 @@ MAX_PIECES = 4  # sharp pieces in one turn
 WATCH_LONG_EDGE = 1024  # pictures of a watch step
 MISSED = re.compile(r"failed|refused|not run|no change|did not|not found", re.I)
 OBSERVATION_TIMEOUT_S = 2
-# After a step the client saw settle, only an element list that is on its way can still bring news: it follows a change by
-# up to about 0.1 s and the time to read the window. A still screen sends no news, only its last video frame again after 0.5 to 1 s.
+# A still screen sends no news, only its last video frame again after 0.5 to 1 s. After a step the client saw settle, the next
+# call starts this long after it, and its reply is held until that frame shows that nothing changed late, see held_back.
 SETTLED_S = 0.2
+READ_S = 0.1  # and this much longer: a call that waited for the frame reads the screen a moment after it
 AX_DUE_S = 0.5  # how long an announced change of the elements may take to come
 # While a wait or a check runs, the planner is asked whether it still fits: so long after its start, and after each answer.
 LOOKS_S = (2, 8)
@@ -1054,24 +1055,50 @@ class ClaudeCLI(LocalVoice):
         self.history_note = ""
         self.s.reply = None
 
-    async def observe_after(self, frame, version, settled=False):
+    async def observe_after(self, frame, version):
         """Waits for screen state received after the last action. A screen that did not move sends none, so after
-        OBSERVATION_TIMEOUT_S the task goes on with the state as it is, and after SETTLED_S when the client saw the screen
-        settle and no change of the elements is announced. False only when the client is gone."""
-        start = time.monotonic()
-        deadline = start + OBSERVATION_TIMEOUT_S
+        OBSERVATION_TIMEOUT_S the task goes on with the state as it is. False only when the client is gone."""
+        deadline = time.monotonic() + OBSERVATION_TIMEOUT_S
         while self.s.frame is frame and self.s.ax_version == version:
             if self.s.takeover.is_set():
                 raise Interrupted("user takeover")
             if self.s.closed or not (self.s.channel and self.s.channel.readyState == "open"):
                 return False
-            now = time.monotonic()
-            if now >= deadline or settled and now - start >= SETTLED_S and now - self.s.ax_due >= AX_DUE_S:
-                break
+            if time.monotonic() >= deadline:
+                return True
             await asyncio.sleep(0.01)
-        else:
-            self.sent_ax_version = None
+        self.sent_ax_version = None
         return True
+
+    async def rests(self, frame, version):
+        """Whether nothing came for SETTLED_S after a step the client saw settle, and no change of the elements is announced.
+        Not while a text field has the keyboard: its caret blinks, which is a change of the picture."""
+        if any(e.get("focused") and e.get("role") in FIELD_ROLES for e in self.s.ax.values()):
+            return False
+        end = time.monotonic() + SETTLED_S
+        while self.s.frame is frame and self.s.ax_version == version and not self.s.takeover.is_set():
+            if time.monotonic() >= end:
+                return time.monotonic() - self.s.ax_due >= AX_DUE_S
+            await asyncio.sleep(0.01)
+        return False
+
+    async def held_back(self, call, reply, seen):
+        """Passes on the queue `reply` of a call that started before the screen state after `seen` was here. When something
+        differs by then from what the call was shown, nothing of its reply runs, and the planner looks again."""
+        try:
+            await self.observe_after(*seen)
+            await asyncio.sleep(READ_S)
+        except Interrupted:
+            pass  # the call ends too
+        shown, now = self.s.still_id, None if self.s.takeover.is_set() else await self.s.still(look=True)
+        self.s.still_id = shown  # steps name the picture their turn was shown
+        late = call.elements != self.s.ax or not now or not call.still or await asyncio.to_thread(differ, call.still.image, now.image)
+        if late and not self.s.takeover.is_set():
+            call.overtaken = "the screen changed just after your last step"
+            return await call.queue.put(CUT)
+        while (item := await reply.get()) is not StopAsyncIteration:
+            await call.queue.put(item)
+        await call.queue.put(item)
 
     def abort(self):
         """Stop the call in flight and keep the conversation; the next turn sends the whole screen again."""
@@ -2684,14 +2711,20 @@ class ClaudeCLI(LocalVoice):
             if self.persist and (self.last_input_tokens >= self.compact_at() or self.uploaded >= COMPACT_BYTES) \
                     and not self.copy and not (self.compact_task and not self.compact_task.done()):
                 self.compact_task = s.spawn(self.compact(during_task=True))
+            leads = self.short and self.led != s.active_request_id  # the short process's step would not be held back
+            early = observation if observation and rested and not leads and await self.rests(*observation) else None
             if observation is not None:
-                if not await self.observe_after(*observation, rested):
+                if not early and not await self.observe_after(*observation):
                     return self.say("stopped: the connection to the Mac was lost after the last step. "
                                     + self.done_so_far() + 'Say "keep going" once it is back.')
                 observation = None
             if self.ahead:
                 s.emit_status("planning", "Changing the plan…")
             call, self.ahead = self.ahead or await self.begin(last, spoken, "retry" if stalls else "plan"), None
+            if early:
+                reply, call.queue = call.queue, asyncio.Queue()
+                call.leading = s.spawn(self.held_back(call, reply, early))
+                asyncio.current_task().add_done_callback(lambda _, t=call.leading: t.cancel())
             version, frame, elements, screen, queue, task = call.version, call.frame, call.elements, call.screen, call.queue, call.task
             look, looked_at = (call.still or frame, []), call.at
             if self.short:
@@ -2833,7 +2866,7 @@ class ClaudeCLI(LocalVoice):
                     # An answer has settled when its step ends.
                     if (last_step := p_sent[-1]["action"]) not in ("wait", "screenshot", *DRAWING) and p_sent[-1].get("seen") != "answer":
                         observation = (s.frame, s.ax_version) if last_step not in ("create_artifact", "open_artifact", "read_text", "history", "live") else None
-                        rested = s.sends_stills and has_settled(p_results[-1]) and not shows_a_page(s.ax, s.ax_app or s.frontmost_app)
+                        rested = self.frames and s.sends_stills and has_settled(p_results[-1]) and not shows_a_page(s.ax, s.ax_app or s.frontmost_app)
                     s.emit_status("acting", f"Done: {shown[-1]['label']}")
                 return True
 
