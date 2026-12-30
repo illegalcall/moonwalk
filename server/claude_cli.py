@@ -31,7 +31,7 @@ from pictures import MAX_IMAGE_TOKENS, jpeg  # noqa: F401  for eyes.py and model
 from quote import quote
 from replies import MAX_POINTS, ReplyScanner, _reply, parse_choices, parse_points, points_text
 from results import (_inside, _same, carried_out, describe_plan, describe_result, displays_note, failure_note, has_settled, look_limit, mark_plan, new_name,
-                      says_more, shows_result, still_there, unchecked_drag, windows_note)
+                      says_more, shows_a_page, shows_result, still_there, unchecked_drag, windows_note)
 from server import FIELD_ROLES, LOCAL_ACTIONS, is_password, first_since, percentiles, report_task, step_label
 from steps import (MAX_TIMES, TIMED, _hold, _num, _region, _selector, _times, by_field, can_send, check_check, drop_empty_contains, goes_with,
                    named_once, once_enabled, rows_kept, seen_points, spread, time_key, written_in)
@@ -2833,7 +2833,7 @@ class ClaudeCLI(LocalVoice):
                     # An answer has settled when its step ends.
                     if (last_step := p_sent[-1]["action"]) not in ("wait", "screenshot", *DRAWING) and p_sent[-1].get("seen") != "answer":
                         observation = (s.frame, s.ax_version) if last_step not in ("create_artifact", "open_artifact", "read_text", "history", "live") else None
-                        rested = s.sends_stills and has_settled(p_results[-1])
+                        rested = s.sends_stills and has_settled(p_results[-1]) and not shows_a_page(s.ax, s.ax_app or s.frontmost_app)
                     s.emit_status("acting", f"Done: {shown[-1]['label']}")
                 return True
 

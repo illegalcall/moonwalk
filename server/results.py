@@ -2,6 +2,7 @@
 import json
 import re
 
+import directed
 from observation import UNCHANGED
 from pictures import View
 from quote import quote
@@ -85,6 +86,12 @@ def has_settled(res):
     effect can still come, and not while a page loads."""
     return bool(res.get("ok") and "settle_ms" in res and res.get("changed") is not False
                 and (res.get("load") or {}).get("state") != "loading")
+
+
+def shows_a_page(elements, app):
+    """Whether the window can show a web page, where content can come from the network after the screen came to rest: a browser,
+    links, or no known elements at all, as in some Electron apps."""
+    return not elements or bool(re.fullmatch(directed.BROWSERS, app or "", re.I)) or any(e.get("role") == "AXLink" for e in elements.values())
 
 
 def new_name(now, before):

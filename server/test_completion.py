@@ -6,7 +6,7 @@ import pytest
 
 import claude_cli
 import server
-from results import has_settled
+from results import has_settled, shows_a_page
 from test_claude_cli import MAIL, make_session, run
 from test_plan import plan_session, sent, turns
 
@@ -97,6 +97,13 @@ def test_a_change_announced_after_a_settled_step_is_waited_for():
     ({'ok': True}, False), ({'ok': False, 'settle_ms': 310}, False)])
 def test_has_settled(result, settled):
     assert has_settled(result) is settled
+
+
+@pytest.mark.parametrize('elements, app, page', [
+    ({'e1': {'role': 'AXButton'}}, 'Mail', False), ({'e1': {'role': 'AXButton'}, 'e2': {'role': 'AXLink'}}, 'Slack', True),
+    ({'e1': {'role': 'AXButton'}}, 'Google Chrome', True), ({}, 'Mail', True)])
+def test_a_window_that_can_show_a_web_page_keeps_the_full_wait(elements, app, page):
+    assert shows_a_page(elements, app) is page
 
 
 @pytest.mark.parametrize('stills', [True, False])
