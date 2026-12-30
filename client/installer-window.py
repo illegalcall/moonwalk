@@ -5,7 +5,7 @@ import plistlib
 import struct
 import sys
 
-VOLUME, FOLDER, PICTURE = "Moonwalk", ".background", "window.tiff"
+VOLUME, FOLDER, PICTURE = "Moonwalk", ".background", "window.png"
 
 
 def utf16(s):

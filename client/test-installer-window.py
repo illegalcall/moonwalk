@@ -38,12 +38,16 @@ def check(image):
     icons = plistlib.loads(found[".", b"icvp"])
     assert (icons["backgroundType"], icons["iconSize"]) == (2, 128)
     # The link must name the file that lies in this image.
-    link, picture = icons["backgroundImageAlias"], os.stat(os.path.join(image, ".background", "window.tiff"))
+    path = os.path.join(image, ".background", "window.png")
+    link, picture = icons["backgroundImageAlias"], os.stat(path)
     assert struct.unpack_from(">h", link, 4)[0] == len(link)
     _, volume, _, _, _, folder_id, name, file_id, born = struct.unpack_from(">h28pI2shI64pII", link, 8)
-    assert (volume, name) == (b"Moonwalk", b"window.tiff")
+    assert (volume, name) == (b"Moonwalk", b"window.png")
     assert (folder_id, file_id) == (os.stat(os.path.join(image, ".background")).st_ino, picture.st_ino)
     assert born == int(picture.st_birthtime) + 2082844800
+    # It moves, and 144 dpi (5669 pixels a metre) makes its 1200 x 800 pixels fill the 600 x 400 points.
+    head = open(path, "rb").read(200)
+    assert b"acTL" in head and b"pHYs" + struct.pack(">II", 5669, 5669) in head and head[16:24] == struct.pack(">II", 1200, 800)
 
 
 if len(sys.argv) > 1:
@@ -51,7 +55,7 @@ if len(sys.argv) > 1:
 else:
     with tempfile.TemporaryDirectory() as folder:
         os.mkdir(os.path.join(folder, ".background"))
-        shutil.copy(os.path.join(HERE, "installer-window.tiff"), os.path.join(folder, ".background", "window.tiff"))
+        shutil.copy(os.path.join(HERE, "installer-window.png"), os.path.join(folder, ".background", "window.png"))
         subprocess.run([sys.executable, os.path.join(HERE, "installer-window.py"), folder], check=True)
         check(folder)
 print("installer window: layout ok")

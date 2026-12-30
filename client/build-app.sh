@@ -123,7 +123,7 @@ if [ "${2:-}" = dmg ]; then
   mkdir -p "$TMP/dmg/.background" "$TMP/mount"
   cp -R "$APP" "$TMP/dmg/"
   ln -s /Applications "$TMP/dmg/Applications"
-  cp installer-window.tiff "$TMP/dmg/.background/window.tiff"
+  cp installer-window.png "$TMP/dmg/.background/window.png"
   # The window's layout names its background by file number, so it is written into the mounted image.
   hdiutil create -quiet -volname Moonwalk -fs HFS+ -srcfolder "$TMP/dmg" -format UDRW "$TMP/draft.dmg"
   trap 'hdiutil detach -quiet -force "$TMP/mount" || true; rm -rf "$TMP"' EXIT

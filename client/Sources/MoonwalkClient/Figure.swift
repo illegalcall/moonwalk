@@ -30,6 +30,6 @@ enum Figure {
     /// All of it as one outline.
     static let flat = dark.union(socks).union(glove)
 
-    /// Reads the format of `Path.description`: the points first, then m, l, c or h.
-    private static func path(_ s: String) -> Path { Path(s)! }
+    /// Reads the format of `Path.description`: the points first, then m, l, c or h. The points face right, the figure faces left.
+    private static func path(_ s: String) -> Path { Path(s)!.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 2 * middle.x, ty: 0)) }
 }

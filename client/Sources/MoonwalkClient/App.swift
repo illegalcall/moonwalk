@@ -19,25 +19,25 @@ enum MenuBarMark: CaseIterable {
     init(_ s: LauncherState) { self = s.mic ? .listening : s.status == .held ? .asking : s.active ? .working : .ready }
 
     /// 17 of the image's 18 points high.
-    static let figure = Figure.flat.applying(CGAffineTransform(translationX: 2, y: 0.5).scaledBy(x: 0.21, y: 0.21).translatedBy(x: -24.6, y: -8))
+    static let figure = Figure.flat.applying(CGAffineTransform(translationX: 5.75, y: 0.5).scaledBy(x: 0.21, y: 0.21).translatedBy(x: -23.6, y: -8))
 
     var sign: Path {
         switch self {
         case .ready: Path()
-        case .working: Path(ellipseIn: CGRect(x: 12.75, y: 12.5, width: 5, height: 5))
+        case .working: Path(ellipseIn: CGRect(x: 0.25, y: 12.5, width: 5, height: 5))
         case .listening:
             Path { p in
-                for (x, height) in [(12.25, 3.0), (14.25, 6.5), (16.25, 3.0)] {
+                for (x, height) in [(0.5, 3.0), (2.5, 6.5), (4.5, 3.0)] {
                     p.addRoundedRect(in: CGRect(x: x, y: 13.75 - height / 2, width: 1.25, height: height), cornerSize: CGSize(width: 0.6, height: 0.6))
                 }
             }
         case .asking:
             Path { p in
-                p.addArc(center: CGPoint(x: 15.25, y: 11.25), radius: 1.6, startAngle: .degrees(190), endAngle: .degrees(60), clockwise: false)
-                p.addLine(to: CGPoint(x: 15.25, y: 14))
+                p.addArc(center: CGPoint(x: 2.75, y: 11.25), radius: 1.6, startAngle: .degrees(190), endAngle: .degrees(60), clockwise: false)
+                p.addLine(to: CGPoint(x: 2.75, y: 14))
             }
             .strokedPath(StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
-            .union(Path(ellipseIn: CGRect(x: 14.4, y: 15.7, width: 1.7, height: 1.7)))
+            .union(Path(ellipseIn: CGRect(x: 1.9, y: 15.7, width: 1.7, height: 1.7)))
         }
     }
 
