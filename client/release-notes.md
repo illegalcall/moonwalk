@@ -1,4 +1,4 @@
-Moonwalk is a Mac app that uses your Mac for you. You say or type what you want, and it looks at the screen, clicks, types and opens apps until it is done. This is the first version you can download.
+Moonwalk is a Mac app that uses your Mac for you. You say or type what you want, and it looks at the screen, clicks, types and opens apps until it is done.
 
 **It acts without asking first.** It can send, change or delete things in any app you are signed in to. Pictures of your screen and your requests go to your own AI account.
 
