@@ -437,15 +437,15 @@ private struct ResizedRow: View {
     glass.model.stepsOpen = true
     let host = try #require(glass.panel.contentView)
     #expect(await until { scroller(host) != nil })
-    let clip = try #require(scroller(host)).contentView
+    let scroll = try #require(scroller(host)), clip = scroll.contentView
     func rests(at step: Int) async -> Bool {
         await until { abs(clip.bounds.minY - ((CGFloat(step) - 0.5) * Look.stepRow + 2 - clip.bounds.height / 2)) < 2 }
     }
     #expect(await rests(at: 24), "\(clip.bounds.minY)")
     run(26)
     #expect(await rests(at: 26), "\(clip.bounds.minY)")
-    try turnWheel(try #require(scroller(host)), by: Int32(clip.bounds.minY.rounded()))
-    #expect(await until { clip.bounds.minY < 2 }, "\(clip.bounds.minY)")
+    // AppKit can hold a turn back until the next one.
+    #expect(await until { if clip.bounds.minY >= 2 { try? turnWheel(scroll, by: Int32(clip.bounds.minY.rounded())) }; return clip.bounds.minY < 2 }, "\(clip.bounds.minY)")
     // Until the list has heard that the scroll is over: from then on only the place counts.
     try await Task.sleep(for: .milliseconds(700))
     run(27)
