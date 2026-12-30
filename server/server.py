@@ -2320,6 +2320,16 @@ class Session(Execution):
         """Queues a request, before a task without an end: nothing would ever come after that."""
         self.queue.insert(next((i for i, other in enumerate(self.queue) if open_ended(other)), len(self.queue)), item)
 
+    def carry_over(self, words):
+        """Words joined a task that ended before a turn of the planner had them: they are the next request."""
+        root, text = self.root, " ".join(words)
+        if all(w in root.unsure for w in words):
+            root.unsure.append(text)  # the planner may still find that they were not for moonwalk
+        print(f"session {root.id}: the task ended without these words, so they come next: {text}", flush=True)
+        root.queue.appendleft((text, "voice" if any(said == words[0] for said, _ in root.spoken) else "typed", None))
+        root.emit_status()
+        root.kick_queue()
+
     async def judge_typed(self, text):
         """Asks the judge what a request typed while a task runs is to that task. It shows as waiting meanwhile."""
         clear, doubt = voice.begins_with_stop(text), asyncio.get_running_loop().create_future()

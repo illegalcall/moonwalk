@@ -922,6 +922,7 @@ class ClaudeCLI(LocalVoice):
         self.task_key = None
         self.heard_event = asyncio.Event()  # plan mode: set when heard words make the running plan wrong
         self.changed = 0  # the heard_version of those words
+        self.shown_words = 0  # how many of self.heard a turn has had
         # The main planner keeps one conversation on disk, resumed after a crash or restart and compacted in the background.
         # The log of it is kept for every provider, so another one can go on with it.
         self.keeps_log = getattr(session, "job_id", "main") == "main"
@@ -2316,6 +2317,7 @@ class ClaudeCLI(LocalVoice):
         self.filled_fields = {}  # id: (role, name) of the text fields that steps write in
         self.last_click, self.focus_moved = None, False  # the raw step, and whether steps after it can have moved the focus
         # A typed instruction, or a spoken one in one piece, can replay the plan that completed it before.
+        self.shown_words, late = len(self.heard), []  # late: words that joined the task after its last turn began
         self.ran, self.task_key = [], None if spoken and len(self.heard) > 1 or getattr(s, "answers", False) else plan_key(instruction)
         try:
             if self.task_key in self.cache:
@@ -2324,6 +2326,8 @@ class ClaudeCLI(LocalVoice):
                     return
             self.planning = True
             await self.plan_loop(spoken, last)
+            if not s.takeover.is_set() and not s.parts:
+                self.heard, late = self.heard[:self.shown_words], self.heard[self.shown_words:]
         finally:
             self.voice_running = self.planning = False
             if self.dictating:
@@ -2338,6 +2342,8 @@ class ClaudeCLI(LocalVoice):
                 s.active_goal = " ".join(self.heard)  # words added during the last call too, for a request that is run again
             # A finished task never takes the next utterance as more of itself; words only join a running task.
             self.clear_heard()
+            if late:
+                s.carry_over(late)
 
     def settle_stopped(self, reply):
         """A reply with "stopped_task" "finished" or "forgotten" ends the server's record of the stopped task, one with
@@ -2479,6 +2485,7 @@ class ClaudeCLI(LocalVoice):
         page_snapshot = await s.page_snapshot() if self.frames and not self.quiet and s.live.get("on") else None
         self.go_on()
         at, instruction, version = time.monotonic(), " ".join(self.heard), self.heard_version
+        self.shown_words = len(self.heard)
         self.asked_pointer = s.spoke_at(self.heard[-1]) or self.asked_pointer
         s.active_goal = instruction
         if s.active_request_id and (spoken or len(self.heard) > 1):
