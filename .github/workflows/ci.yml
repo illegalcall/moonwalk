@@ -26,6 +26,25 @@ jobs:
       - run: uv run --frozen pytest
         working-directory: server
 
+  licenses:
+    name: License check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      LICENSES: Apache-2.0, MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, 0BSD, ISC, Zlib, CC0-1.0, PSF-2.0, Python-2.0.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/check-third-party.py
+      # GitHub does not know every license, those only the step above catches.
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          allow-licenses: ${{ env.LICENSES }}
+          allow-dependencies-licenses: pkg:pypi/aiohappyeyeballs # PSF-2.0, GitHub lists more
+          vulnerability-check: false
+
   # Tests that need a screen, a microphone or exact times skip themselves, see client/README.md.
   client:
     name: Client build and tests
