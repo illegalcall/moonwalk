@@ -374,3 +374,23 @@ def test_the_session_looks_by_itself(monkeypatch, tmp_path, now):
         await s.model.close()
     asyncio.run(scenario())
     assert told(s) == ["Take the bread out."]
+
+
+def test_an_agreed_time_keeps_an_update_away_only_when_it_is_near(monkeypatch, tmp_path, now):
+    s = session(monkeypatch, tmp_path, [KEEP, TOLD])
+    used = []
+    look = lambda: used.append(s.in_use())
+    run(s, look, "tell me in half an hour to take the bread out", look, lambda: now("2026-03-05 13:46"), look,
+        lambda: now("2026-03-05 13:55"), s.tell_agreed, look)
+    assert used == [False, False, True, False]
+
+
+@pytest.mark.parametrize("name, value", [
+    ("queue", [("open Mail", "text", None)]), ("jobs", [1]), ("later", {("p1", "c1"): {}}), ("asking", [(0, "and then?")]),
+    ("parts", ["open the"]), ("kept", [(0, "open Mail", "text", None)]), ("decisions", {"c1": None}), ("judged", 1),
+    ("live_task", {"wait": {}, "request": 1})])
+def test_what_an_update_waits_for(monkeypatch, tmp_path, name, value):
+    s = session(monkeypatch, tmp_path, [])
+    assert not s.in_use()
+    monkeypatch.setattr(s, name, value)
+    assert s.in_use()

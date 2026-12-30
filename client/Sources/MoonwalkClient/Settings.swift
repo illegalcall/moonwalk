@@ -430,6 +430,7 @@ struct MacPane: View {
             row("Work in the background", "You keep your mouse and keyboard while moonwalk works", $model.backgroundInput)
             row("Pointer and drawings", "Shows where moonwalk is on the screen", $model.overlay)
             row("Dock icon", "The microphone and the menu bar stay without it", Binding { !model.hideDockIcon } set: { model.hideDockIcon = !$0 })
+            if model.hasUpdates { row("Automatic updates", "New versions go in while you do not use moonwalk", $model.updates) }
             SettingRow(title: "Status", detail: status) {
                 if model.restart != nil { Button("Restart") { model.restart?() }.buttonStyle(PillStyle()).help("Starts moonwalk's server again") }
             }

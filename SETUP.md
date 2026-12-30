@@ -16,7 +16,7 @@ From an empty Mac to the first request. Some steps need Terminal: press Command+
 
 Apple has checked the app for malware.
 
-Moonwalk does not update itself. For a new version, quit Moonwalk, download it again and replace the app in Applications. If you had version 0.1.0, give the permissions once more: the app is signed differently now. When a permission is on, but Moonwalk says it is missing, section 7 has the fix.
+Moonwalk updates itself while you do not use it, or when you quit it. Settings has a switch for that. Versions 0.1.0 and older do not: quit Moonwalk, download it again and replace the app in Applications. If you had version 0.1.0, give the permissions once more: the app is signed differently now. When a permission is on, but Moonwalk says it is missing, section 7 has the fix.
 
 ### Or build it from the code
 

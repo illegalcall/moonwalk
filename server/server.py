@@ -93,6 +93,7 @@ ACTING = {"computer.commands", "computer.plan", "plan.append", "live.plan"}  # m
 TAKE_BACK_S = 60  # a "stop" this soon after an agreement cancels it
 BEGUN = " (already begun and then cut off, perhaps done: do nothing of it now unless this instruction asks for it again)"
 AGREED_S = 2  # how often moonwalk looks whether an agreed time has come
+SOON_S = 600  # an agreed time this close keeps moonwalk from being replaced by a new version
 READ_S = 8  # an agreed time leaves the last reply on the screen this long
 ANSWER_S = 20  # spoken words that equal a choice answer the question for this long; then they are checked like any others
 LATER_MIN = 5  # minutes a wait goes on in the background, claude_cli.LATER_S
@@ -878,6 +879,15 @@ class Session(Execution):
             return True
         lt = getattr(self.model, "local_task", None)
         return lt is not None and not lt.done()
+
+    def in_use(self):
+        """Whether a new start of the server would cut off a task, a wait, a question or a request, or come close to an agreed time."""
+        asked = self.asked and time.monotonic() - self.asked[3] < UNFINISHED_S
+        self.unfinished = [u for u in self.unfinished if time.time() - u["at"] < UNFINISHED_S]
+        return bool(self.is_busy() or self.queue or self.jobs or self.waits() or self.live_task or self.asking or self.parts
+                    or self.kept or self.decisions or self.talking() or asked or self.unfinished
+                    or self.memory and any(r["at"] < time.time() + SOON_S and (r["id"], r["at"]) not in self.agreed_told
+                                           for r in self.memory.agreed()))
 
     def pending_queue(self):
         return [("Tell you when it is there" if not aside(item) else item[2]["wait"]["task"]) if item[1] == "watch" else item[0]
@@ -3689,7 +3699,8 @@ def artifact_routes():
 
 
 async def get_health(request):
-    return web.json_response({"ok": True, "pid": os.getpid(), "model": request.app[MODEL]["id"], "stt": STT})
+    return web.json_response({"ok": True, "pid": os.getpid(), "model": request.app[MODEL]["id"], "stt": STT,
+                              "in_use": bool(request.app[PICKER].downloading) or any(s.in_use() for s in request.app[SESSIONS])})
 
 
 def exit_with_parent():

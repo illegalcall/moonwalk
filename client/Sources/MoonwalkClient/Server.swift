@@ -372,6 +372,12 @@ public struct ServerAPI: Sendable {
         return (try? await call("GET", "/health") as Health)?.ok == true
     }
 
+    /// Whether the server can stop without cutting anything off; false when it does not answer.
+    func unused() async -> Bool {
+        struct Health: Decodable { var in_use: Bool }
+        return (try? await call("GET", "/health") as Health)?.in_use == false
+    }
+
     @discardableResult public func call<T: Decodable>(_ method: String, _ path: String, body: [String: String]? = nil) async throws -> T {
         let data = try await raw(method, path, body: body)
         return try JSONDecoder().decode(T.self, from: data)

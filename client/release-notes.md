@@ -19,7 +19,6 @@ A window then leads through the permissions and the agent. Moonwalk downloads ab
 
 ## Known limits
 
-- It does not update itself. Download the new version and replace the app.
 - It watches one display at a time.
 - Games, drawing apps and other apps that tell macOS little about their controls are slower and go wrong more often.
 - The standard speech model knows 14 languages. Hindi loads a second one, 645 MB.

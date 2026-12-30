@@ -4,6 +4,7 @@
 # For everybody's Mac: MOONWALK_SIGN_IDENTITY="Developer ID Application: NAME (TEAM)" MOONWALK_NOTARY=PROFILE client/build-app.sh release dmg
 # signs for Apple, has the app and the dmg notarized and checks both. PROFILE is made once with: xcrun notarytool store-credentials PROFILE
 # MOONWALK_NOTARY_KEYCHAIN is the keychain with PROFILE, if it is not in the login keychain.
+# With MOONWALK_FEED=URL and MOONWALK_UPDATE_KEY=PUBLIC-KEY the app updates itself from that feed, see appcast.sh.
 # Signing identity resolution:
 #   1. MOONWALK_SIGN_IDENTITY if set (use "-" to force ad-hoc signing)
 #   2. Auto-detected "Moonwalk Dev" code-signing certificate in the user's login keychain
@@ -54,9 +55,13 @@ rm -rf "$W/Versions/A/Headers" "$W/Versions/A/Modules" "$W/Headers" "$W/Modules"
 if [ "$(lipo -archs "$W/Versions/A/WebRTC")" != "$(uname -m)" ]; then
   lipo -thin "$(uname -m)" "$W/Versions/A/WebRTC" -output "$TMP/WebRTC" && mv "$TMP/WebRTC" "$W/Versions/A/WebRTC"
 fi
+cp -R "$BIN/Sparkle.framework" "$C/Frameworks/"
+S=$C/Frameworks/Sparkle.framework
+rm -rf "$S"/{,Versions/B/}{Headers,Modules,PrivateHeaders,XPCServices}  # the services are for sandboxed apps
 for f in $(cd ../server && ls *.py *.html pyproject.toml uv.lock | grep -v '^test_\|^conftest'); do cp "../server/$f" "$C/Resources/server/$f"; done
 cp .build/checkouts/WebRTC/LICENSE.md "$C/Resources/WebRTC-LICENSE.md"
-cp ../LICENSE ../THIRD_PARTY.md "$C/Resources/"
+cp .build/checkouts/Sparkle/LICENSE "$C/Resources/Sparkle-LICENSE"
+cp ../LICENSE ../THIRD_PARTY.md whats-new.txt "$C/Resources/"
 cat Sources/MoonwalkClient/Figure.swift icon.swift > "$TMP/icon.swift"
 swift "$TMP/icon.swift" "$TMP/Icon.xcassets"
 xcrun actool "$TMP/Icon.xcassets" --compile "$C/Resources" --platform macosx --minimum-deployment-target 26.0 \
@@ -79,6 +84,13 @@ cat > "$C/Info.plist" <<PLIST
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
+if [ -n "${MOONWALK_FEED:-}" ]; then
+  for k in SUFeedURL="$MOONWALK_FEED" SUPublicEDKey="$MOONWALK_UPDATE_KEY"; do plutil -insert "${k%%=*}" -string "${k#*=}" "$C/Info.plist"; done
+  for k in SUEnableAutomaticChecks SUAutomaticallyUpdate SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do
+    plutil -insert "$k" -bool YES "$C/Info.plist"
+  done
+  plutil -insert SUAllowsPackageUpdates -bool NO "$C/Info.plist"
+fi
 if [ "${2:-}" = dmg ]; then
   UV=0.14.0
   curl -fsSL "https://github.com/astral-sh/uv/releases/download/$UV/uv-aarch64-apple-darwin.tar.gz" -o "$TMP/uv.tar.gz"
@@ -110,7 +122,7 @@ notarize() {  # an app or a dmg; without MOONWALK_NOTARY nothing is sent
   xcrun stapler staple "$1"
   xcrun stapler validate "$1"
 }
-codesign --force --sign "$SIGN" $APPLE "$W"
+for f in "$W" "$S/Versions/B/Autoupdate" "$S/Versions/B/Updater.app" "$S"; do codesign --force --sign "$SIGN" $APPLE "$f"; done
 codesign --force --sign "$SIGN" $APPLE $RIGHTS "$TMP/moonwalk.app"
 codesign --verify --deep --strict "$TMP/moonwalk.app"
 notarize "$TMP/moonwalk.app"

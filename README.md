@@ -44,7 +44,7 @@ Apple has checked the app for malware. macOS asks once whether you want to open 
 
 ## Your data
 
-Moonwalk has no server of its own and sends no usage data to us. Speech becomes text on your Mac; the text goes to your agent, the sound does not.
+Moonwalk has no server of its own and sends no usage data to us. Once a day it asks GitHub whether there is a new version; a switch in the settings turns that off. Speech becomes text on your Mac; the text goes to your agent, the sound does not.
 
 | Where | What |
 |---|---|
@@ -60,7 +60,6 @@ The Memory page shows what it remembers and can forget it. "Clear history" on th
 - It watches one display at a time.
 - Apps that tell macOS little about their controls, such as games and drawing apps, are slower and go wrong more often.
 - The standard speech model knows 14 languages. Hindi loads a second one by itself, 645 MB; others need another model from the settings.
-- It does not update itself. Download the new version and replace the app.
 
 ## How it is built
 

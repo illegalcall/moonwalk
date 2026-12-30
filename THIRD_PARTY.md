@@ -7,6 +7,7 @@ Moonwalk's own code is under the [Apache-2.0](LICENSE) license. This file names 
 | Part | License | Text |
 |---|---|---|
 | [WebRTC](https://webrtc.org) 159, built by [stasel/WebRTC](https://github.com/stasel/WebRTC) 159.0.0 | BSD-3-Clause, both | `WebRTC-LICENSE.md` in the app's `Contents/Resources` |
+| [Sparkle](https://sparkle-project.org) 2.11.2, installs updates | MIT, with parts under BSD and zlib licenses | `Sparkle-LICENSE` in the same folder |
 | Parts inside WebRTC | see below | [below](#parts-inside-webrtc) |
 | [uv](https://github.com/astral-sh/uv) 0.14.0, only in the app from the disk image | MIT or Apache-2.0 | `uv-LICENSE-MIT` and `uv-LICENSE-APACHE` in the same folder |
 

@@ -20,6 +20,7 @@ jobs:
           version=$(sed -n 's/.*<key>CFBundleShortVersionString<\/key><string>\([^<]*\)<.*/\1/p' client/build-app.sh)
           echo "tag $GITHUB_REF_NAME, app $version"
           [ "$GITHUB_REF_NAME" = "v$version" ]
+          grep "^Moonwalk $version: " client/whats-new.txt
 
   tests:
     needs: version
@@ -44,7 +45,7 @@ jobs:
           if [ -z "$DEVELOPER_ID_P12" ] && [ "$GITHUB_REPOSITORY" != illegalcall/moonwalk ]; then
             echo "MOONWALK_SIGN_IDENTITY=-" >> "$GITHUB_ENV"; exit
           fi
-          for s in DEVELOPER_ID_P12 DEVELOPER_ID_PASSWORD APPLE_TEAM_ID NOTARY_APPLE_ID NOTARY_PASSWORD; do
+          for s in DEVELOPER_ID_P12 DEVELOPER_ID_PASSWORD APPLE_TEAM_ID NOTARY_APPLE_ID NOTARY_PASSWORD UPDATE_PUBLIC_KEY UPDATE_KEY; do
             [ -n "${!s}" ] || { echo "The secret $s is missing"; exit 1; }
           done
           cd "$RUNNER_TEMP"
@@ -67,6 +68,8 @@ jobs:
             echo "MOONWALK_SIGN_IDENTITY=$identity"
             echo "MOONWALK_NOTARY=release"
             echo "MOONWALK_NOTARY_KEYCHAIN=$keychain"
+            echo "MOONWALK_FEED=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml"
+            echo "MOONWALK_UPDATE_KEY=$UPDATE_PUBLIC_KEY"
           } >> "$GITHUB_ENV"
         env:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
@@ -74,6 +77,8 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
           NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
       - name: Build
         run: client/build-app.sh release dmg
       - name: Check the dmg
@@ -89,6 +94,9 @@ jobs:
             ours="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and notarized"
             dmg=$GITHUB_WORKSPACE/client/dist/Moonwalk.dmg
             codesign --verify --strict -R="$ours and identifier \"local.moonwalk.app\"" moonwalk.app
+            for f in Autoupdate Updater.app; do
+              codesign --verify --strict -R="$ours" "$app/Frameworks/Sparkle.framework/Versions/B/$f"
+            done
             codesign --verify --strict -R="$ours" "$dmg"
             xcrun stapler validate moonwalk.app
             xcrun stapler validate "$dmg"
@@ -102,7 +110,7 @@ jobs:
           [ "$(LC_ALL=C ls -A | tr '\n' ' ')" = ".DS_Store .background Applications moonwalk.app " ]
           [ "$(readlink Applications)" = /Applications ]
           python3 "$GITHUB_WORKSPACE/client/test-installer-window.py" .
-          ls "$app"/Resources/{Assets.car,AppIcon.icns,LICENSE,THIRD_PARTY.md,WebRTC-LICENSE.md,uv-LICENSE-APACHE,uv-LICENSE-MIT} "$app"/Resources/server/{server.py,uv.lock}
+          ls "$app"/Resources/{Assets.car,AppIcon.icns,LICENSE,THIRD_PARTY.md,WebRTC-LICENSE.md,Sparkle-LICENSE,uv-LICENSE-APACHE,uv-LICENSE-MIT,whats-new.txt} "$app"/Resources/server/{server.py,uv.lock}
           cd /
           hdiutil detach -quiet "$RUNNER_TEMP/dmg"
         env:
@@ -111,7 +119,13 @@ jobs:
         run: |
           (cd client/dist && shasum -a 256 Moonwalk.dmg > Moonwalk.dmg.sha256)
           { cat client/release-notes.md; printf '\nSHA-256 of Moonwalk.dmg: %s\n' "$(cut -d' ' -f1 client/dist/Moonwalk.dmg.sha256)"; } > "$RUNNER_TEMP/notes.md"
+          # Installed copies read the feed of the latest release, so a draft does not reach them.
+          if [ -n "${MOONWALK_FEED:-}" ]; then
+            client/appcast.sh "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/Moonwalk.dmg" <<< "$UPDATE_KEY"
+            set -- client/dist/appcast.xml
+          fi
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Moonwalk $GITHUB_REF_NAME" \
-            --notes-file "$RUNNER_TEMP/notes.md" client/dist/Moonwalk.dmg client/dist/Moonwalk.dmg.sha256
+            --notes-file "$RUNNER_TEMP/notes.md" client/dist/Moonwalk.dmg client/dist/Moonwalk.dmg.sha256 "$@"
         env:
           GH_TOKEN: ${{ github.token }}
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}

@@ -127,6 +127,9 @@ enum Permission: String, CaseIterable, Identifiable {
     var hideDockIcon: Bool { didSet { defaults.set(hideDockIcon, forKey: "hideDockIcon"); changed?() } }
     var overlay: Bool { didSet { defaults.set(overlay, forKey: "overlay"); changed?() } }
     var backgroundInput: Bool { didSet { defaults.set(backgroundInput, forKey: "backgroundInput"); changed?() } }
+    var updates: Bool { didSet { defaults.set(updates, forKey: "updates"); changed?() } }
+    /// This build gets updates, so there is something to switch.
+    var hasUpdates = false
     var voice: Bool { didSet { defaults.set(voice, forKey: "voice"); if voice != oldValue { serverSettingChanged?() } } }
     var onboarded: Bool { didSet { defaults.set(onboarded, forKey: "onboarded") } }
     var setupVisible = false
@@ -148,10 +151,11 @@ enum Permission: String, CaseIterable, Identifiable {
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
-        defaults.register(defaults: ["overlay": true, "backgroundInput": true])
+        defaults.register(defaults: ["overlay": true, "backgroundInput": true, "updates": true])
         hideDockIcon = defaults.bool(forKey: "hideDockIcon")
         overlay = defaults.bool(forKey: "overlay")
         backgroundInput = defaults.bool(forKey: "backgroundInput")
+        updates = defaults.bool(forKey: "updates")
         voice = defaults.bool(forKey: "voice")
         onboarded = defaults.bool(forKey: "onboarded")
         setupStep = SetupStep(rawValue: defaults.integer(forKey: "setupStep")) ?? .permissions
@@ -253,6 +257,10 @@ struct Ignored: Decodable { init(from decoder: any Decoder) {} }
     let livePage = Live()
     let hotkeys = Hotkeys()
     let holdToTalk = HoldToTalkMonitor()
+    let updates = Updates()
+    var rest = Rest()
+    /// Said once, when the user is at the Mac and nothing else is on screen; `told` then marks it as said.
+    var news: (text: String, told: () -> Void)?
     /// The microphone is open because the talk key is held.
     var pttOpen = false
     /// False with MOONWALK_DRY_RUN=1: commands are drawn and logged, not run.
@@ -327,8 +335,16 @@ struct Ignored: Decodable { init(from decoder: any Decoder) {} }
         holdToTalk.start()
         island.show()
         startServer()
+        startUpdates()
         poll()
         if !model.onboarded { openOnboarding() }
+    }
+
+    /// An update that began to install waits when something started at the same moment.
+    public func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard updates.installing, inUse else { return .terminateNow }
+        updates.installing = false
+        return .terminateCancel
     }
 
     public func applicationWillTerminate(_ n: Notification) {
@@ -353,6 +369,7 @@ struct Ignored: Decodable { init(from decoder: any Decoder) {} }
         overlay.enabled = model.overlay
         if !model.overlay { overlay.clear() }
         session?.setBackgroundInput(model.backgroundInput)
+        updates.set(on: model.updates)
         let policy: NSApplication.ActivationPolicy = model.hideDockIcon ? .accessory : .regular
         if NSApp.activationPolicy() != policy {
             NSApp.setActivationPolicy(policy)
@@ -515,6 +532,46 @@ struct Ignored: Decodable { init(from decoder: any Decoder) {} }
         statusItem.button?.image = image
     }
 
+    private func startUpdates() {
+        let info = Bundle.main, version = info.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", d = model.defaults
+        let told = { d.set(version, forKey: "version") }
+        let text = info.url(forResource: "whats-new", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        if let line = whatsNew(text, version: version, told: d.string(forKey: "version"), usedBefore: model.onboarded) { news = (line, told) } else { told() }
+        updates.stuck = { [weak self] new in
+            guard d.string(forKey: "stuckVersion") != new else { return }
+            self?.news = ("Moonwalk \(new) is out, but this copy cannot replace itself. Download it from github.com/illegalcall/moonwalk/releases.",
+                          { d.set(new, forKey: "stuckVersion") })
+        }
+        updates.start(info, on: model.updates)
+        model.hasUpdates = updates.available
+    }
+
+    /// Whether moonwalk does or shows something that a new start would cut off. The server knows the rest, see `ServerAPI.unused`.
+    var inUse: Bool {
+        let s = island.model.state
+        return s.active || s.mic || s.micStarting || s.live.on || s.voiceSetup?.open == true || !s.queue.isEmpty || !s.jobs.isEmpty
+            || island.model.composing || island.model.showsAnswer || [.installing, .starting].contains(model.server)
+            || [window, chatWindow, onboarding].contains { $0?.isVisible == true || $0?.isMiniaturized == true }
+    }
+
+    /// Installs a fetched version once neither moonwalk nor the Mac has been in use for a while.
+    private func updateWhenUnused() {
+        guard updates.install != nil, !updates.installing, model.updates,
+              rest.over(used: inUse || secondsWithoutInput() < 60 || displayKeptOn()) else { return }
+        rest = Rest()  // when the server says no, the next question is a whole rest away
+        Task {
+            if let api = model.api, await !api.unused() { return }
+            if !inUse, secondsWithoutInput() > 60 { updates.installNow() }
+        }
+    }
+
+    private func tellNews() {
+        guard let news, island.model.notice == nil, !inUse, island.panel.isVisible, secondsWithoutInput() < 3 else { return }
+        self.news = nil
+        island.model.show(reply: news.text, error: false, streaming: false)
+        news.told()
+    }
+
     /// Permissions have no change notification, so check them once a second.
     private func poll() {
         session?.setComposerOpen(island.model.composing)
@@ -523,6 +580,8 @@ struct Ignored: Decodable { init(from decoder: any Decoder) {} }
         island.model.micBlocked = !model.granted.contains(.microphone)
         if island.model.micBlocked, island.model.state.voiceSetup?.open == true { session?.failVoiceSetup(Self.needsMic) }
         if before != model.missing { connectIfPossible() }
+        updateWhenUnused()
+        tellNews()
         // The first picture of the screen makes macOS ask once more: better now than during a request.
         if before.contains(.screen), !model.missing.contains(.screen) { island.sampleBackdrop() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in MainActor.assumeIsolated { self?.poll() } }
