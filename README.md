@@ -20,7 +20,7 @@ To build it yourself: Xcode 26 or newer and [uv](https://docs.astral.sh/uv/).
 
 [Moonwalk.dmg](https://github.com/illegalcall/moonwalk/releases/latest/download/Moonwalk.dmg). Open it, drag moonwalk onto Applications and open it there.
 
-The app is not registered with Apple, so Apple has not checked it for malware, and macOS blocks it the first time. [SETUP.md](SETUP.md#2-download-and-open-moonwalk) shows how to open it. An app you built yourself opens normally.
+Apple has checked the app for malware. macOS asks once whether you want to open it.
 
 ## Set up
 

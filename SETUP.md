@@ -12,14 +12,11 @@ From an empty Mac to the first request. Some steps need Terminal: press Command+
 
 1. Download [Moonwalk.dmg](https://github.com/illegalcall/moonwalk/releases/latest/download/Moonwalk.dmg) and open it.
 2. Drag moonwalk onto Applications.
-3. Open moonwalk in your Applications folder. macOS blocks it and says "“moonwalk” Not Opened". Click "Done", not "Move to Trash".
-4. Open System Settings, click "Privacy & Security" and scroll down to "Security".
-5. Next to "“moonwalk” was blocked to protect your Mac", click "Open Anyway". The button is there for about an hour after step 3; if it is gone, open moonwalk again.
-6. macOS asks once more. Confirm that you want to open it and enter your Mac password.
+3. Open moonwalk in your Applications folder. macOS asks once whether you want to open an app from the internet. Click "Open".
 
-macOS blocks it because the app is not registered with Apple, so Apple has not checked it for malware. Do this only if you trust the app and downloaded it from the address above. [Apple's page](https://support.apple.com/en-us/102445) describes the same steps. After that it opens normally.
+Apple has checked the app for malware.
 
-Moonwalk does not update itself. For a new version, quit Moonwalk, download it again and replace the app in Applications. macOS blocks the new version once too, and it can ask for the permissions again.
+Moonwalk does not update itself. For a new version, quit Moonwalk, download it again and replace the app in Applications. If you had version 0.1.0, give the permissions once more: the app is signed differently now. When a permission is on, but Moonwalk says it is missing, section 7 has the fix.
 
 ### Or build it from the code
 
@@ -137,7 +134,6 @@ The model has to work with a context of at least 16,384 tokens; Moonwalk asks fo
 | You see | Do this |
 |---|---|
 | `unable to find utility "actool"` while building | Install Xcode, then run `sudo xcode-select -s /Applications/Xcode.app` |
-| "“moonwalk” Not Opened" | Do steps 3 to 6 of section 2 |
 | "uv is not installed" | Only if you built it yourself: do the uv step in section 2, then click "Try again" |
 | "No internet connection" | Moonwalk goes on by itself when the connection is back |
 | "Could not get the parts moonwalk needs" | Click "Try again". If it stays, look at `server.log`, see the last line |

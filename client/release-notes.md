@@ -11,18 +11,15 @@ Moonwalk is a Mac app that uses your Mac for you. You say or type what you want,
 ## Install
 
 1. Download `Moonwalk.dmg` below, open it and drag moonwalk onto Applications.
-2. Open moonwalk in Applications. macOS blocks it and says "“moonwalk” Not Opened". Click "Done", not "Move to Trash".
-3. Open System Settings, click "Privacy & Security" and scroll down to "Security".
-4. Click "Open Anyway". The button is there for about an hour after step 2; if it is gone, open moonwalk again.
-5. Confirm that you want to open it and enter your Mac password.
+2. Open moonwalk in Applications. macOS asks once whether you want to open an app from the internet. Click "Open".
 
-macOS blocks it because the app is not registered with Apple, so Apple has not checked it for malware. Do this only if you trust it and downloaded it from this page. [Apple describes the same steps](https://support.apple.com/en-us/102445).
+Apple has checked the app for malware. If you had version 0.1.0, give the permissions once more: the app is signed differently now. When a permission is on, but Moonwalk says it is missing, [SETUP.md](https://github.com/illegalcall/moonwalk/blob/main/SETUP.md#7-when-something-does-not-work) has the fix.
 
 A window then leads through the permissions and the agent. Moonwalk downloads about 70 MB at the first start, and about 390 MB more when you turn on talking. [SETUP.md](https://github.com/illegalcall/moonwalk/blob/main/SETUP.md) has every step.
 
 ## Known limits
 
-- It does not update itself. After you replace it with a newer version, macOS blocks it once more and can ask for the permissions again.
+- It does not update itself. Download the new version and replace the app.
 - It watches one display at a time.
 - Games, drawing apps and other apps that tell macOS little about their controls are slower and go wrong more often.
 - The standard speech model knows 14 languages. Hindi loads a second one, 645 MB.
