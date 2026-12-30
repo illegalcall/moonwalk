@@ -53,6 +53,16 @@ import Testing
     #expect(c.applicationShouldTerminate(.shared) == .terminateNow, "the user can still quit")
 }
 
+@MainActor @Test func aQuitAfterACalledOffUpdateStaysAQuit() {
+    let d = TestDefaults()
+    #expect(!Updates.quitAgain(d))
+    d.set(Date(), forKey: "quitAt")
+    #expect(Updates.quitAgain(d))
+    #expect(!Updates.quitAgain(d), "the next start is the user's")
+    d.set(Date(timeIntervalSinceNow: -61), forKey: "quitAt")
+    #expect(!Updates.quitAgain(d))
+}
+
 @Test func anAppThatKeepsTheDisplayOnKeepsAnUpdateAway() {
     let me = getpid()
     #expect(!displayKeptOn { $0 == me })

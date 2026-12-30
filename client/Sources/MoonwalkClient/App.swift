@@ -290,6 +290,7 @@ struct Ignored: Decodable { init(from decoder: any Decoder) {} }
     }
 
     public func applicationDidFinishLaunching(_ n: Notification) {
+        if Updates.quitAgain(model.defaults) { exit(0) }
         trackKeyboardLayout()
         NSApp.mainMenu = mainMenu()
         readMenusOfFrontApps()
@@ -348,6 +349,7 @@ struct Ignored: Decodable { init(from decoder: any Decoder) {} }
     }
 
     public func applicationWillTerminate(_ n: Notification) {
+        updates.willQuit(model.defaults)
         session?.close()
         Clipboard.general.restore()
         supervisor.stopAndWait()
@@ -534,6 +536,9 @@ struct Ignored: Decodable { init(from decoder: any Decoder) {} }
 
     private func startUpdates() {
         let info = Bundle.main, version = info.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", d = model.defaults
+        updates.start(info, on: model.updates)
+        model.hasUpdates = updates.available
+        guard updates.available else { return }
         let told = { d.set(version, forKey: "version") }
         let text = info.url(forResource: "whats-new", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         if let line = whatsNew(text, version: version, told: d.string(forKey: "version"), usedBefore: model.onboarded) { news = (line, told) } else { told() }
@@ -542,8 +547,6 @@ struct Ignored: Decodable { init(from decoder: any Decoder) {} }
             self?.news = ("Moonwalk \(new) is out, but this copy cannot replace itself. Download it from github.com/illegalcall/moonwalk/releases.",
                           { d.set(new, forKey: "stuckVersion") })
         }
-        updates.start(info, on: model.updates)
-        model.hasUpdates = updates.available
     }
 
     /// Whether moonwalk does or shows something that a new start would cut off. The server knows the rest, see `ServerAPI.unused`.

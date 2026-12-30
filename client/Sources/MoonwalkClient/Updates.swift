@@ -11,6 +11,8 @@ import Sparkle
     var installing = false
     /// Called with a new version that this copy cannot install by itself.
     var stuck: (String) -> Void = { _ in }
+    /// `install` was called at least once.
+    private var asked = false
     private var updater: SPUUpdater?
 
     var available: Bool { updater != nil }
@@ -35,8 +37,21 @@ import Sparkle
     func installNow() {
         guard let install else { return }
         log("updates: installing while nobody uses the app")
-        installing = true
+        (installing, asked) = (true, true)
         install()
+    }
+
+    /// Once `install` was called, Sparkle starts the app again after any quit, also after one by the user who was busy at
+    /// first. That start ends at once, see `quitAgain`.
+    func willQuit(_ d: UserDefaults) {
+        if asked, !installing { d.set(Date(), forKey: "quitAt") }
+    }
+
+    /// Whether this start is only Sparkle's, after the user quit.
+    static func quitAgain(_ d: UserDefaults) -> Bool {
+        let at = d.object(forKey: "quitAt") as? Date
+        d.removeObject(forKey: "quitAt")
+        return at.map { $0.timeIntervalSinceNow > -60 } ?? false
     }
 }
 
