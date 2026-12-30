@@ -57,6 +57,12 @@ enum Permission: String, CaseIterable, Identifiable {
     case accessibility = "Accessibility", screen = "Screen Recording", input = "Input Monitoring", microphone = "Microphone"
     var id: String { rawValue }
 
+    /// Its name in System Settings. macOS 27.0 and 27.3 gave the one for clicking and typing new names.
+    func name(on v: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String {
+        guard self == .accessibility, v.majorVersion >= 27 else { return rawValue }
+        return v.hasOverride ? "System & App Protection Override" : "Device Control and Data Access"
+    }
+
     var why: String {
         switch self {
         case .accessibility: "Reads the controls on screen and clicks and types for you."
@@ -91,12 +97,54 @@ enum Permission: String, CaseIterable, Identifiable {
     /// Shows the macOS prompt, which also adds the app to the list in System Settings.
     func request() {
         switch self {
-        case .accessibility: _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        case .accessibility: _ = mayControlEveryApp(ask: true)
         case .screen: CGRequestScreenCaptureAccess()
         case .input: CGRequestListenEventAccess()
         case .microphone: AVCaptureDevice.requestAccess(for: .audio) { _ in }
         }
     }
+
+    /// The arguments for tccutil that clear the entries of the app `id`, and only of that app: without an id tccutil clears every app's.
+    func clearing(_ id: String?, on v: OperatingSystemVersion) -> [[String]] {
+        guard let id, id.wholeMatch(of: /[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/) != nil else { return [] }
+        let services = switch self {
+        case .accessibility: v.hasOverride ? ["Accessibility", "AccessibilityPerTarget"] : ["Accessibility"]
+        case .screen: ["ScreenCapture"]
+        case .input: ["ListenEvent"]
+        case .microphone: ["Microphone"]
+        }
+        return services.map { ["reset", $0, id] }
+    }
+}
+
+extension OperatingSystemVersion {
+    /// From 27.3 on, the user can let an app control chosen apps only.
+    var hasOverride: Bool { (majorVersion, minorVersion) >= (27, 3) }
+}
+
+/// Whether macOS lets this app control every app. From 27.3 on, AXIsProcessTrusted is also true with chosen apps only.
+/// Only good for a hint: nobody whose permission works may be held up by it.
+/// `ask` lets macOS put its question to the user and the app on its list.
+func mayControlEveryApp(ask: Bool = false) -> Bool {
+    func constant(_ name: String) -> String? {  // not in the SDK of 27.0
+        dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)?.assumingMemoryBound(to: CFString?.self).pointee as String?
+    }
+    var options: [String: Any] = ["AXTrustedCheckOptionPrompt": ask]
+    if let key = constant("kAXTrustedCheckOptionTargetBundleIdentifier"), let every = constant("kAXTrustedCheckTargetAllApplications") { options[key] = every }
+    return AXIsProcessTrustedWithOptions(options as CFDictionary)
+}
+
+/// Runs tccutil, which clears entries in the list of permissions.
+@Sendable func tccutil(_ arguments: [String]) -> Bool {
+    guard mayReachOutside else {
+        refuseOutside("tccutil \(arguments.joined(separator: " "))")
+        return false
+    }
+    let p = Process()
+    (p.executableURL, p.arguments) = (URL(filePath: "/usr/bin/tccutil"), arguments)
+    guard (try? p.run()) != nil else { return false }
+    p.waitUntilExit()
+    return p.terminationStatus == 0
 }
 
 /// Settings kept between launches, and what the settings window shows.
@@ -106,6 +154,11 @@ enum Permission: String, CaseIterable, Identifiable {
     /// The server has not run on this Mac yet, so its packages come from the internet first.
     var firstStart = false
     var granted: Set<Permission> = []
+    /// macOS lets moonwalk control the apps the user chose, and no other.
+    var chosenAppsOnly = false
+    /// Permissions asked for before this start. One that is still missing can have an entry of an older version, which does not count.
+    var askedBefore: Set<Permission> = []
+    @ObservationIgnored var system = ProcessInfo.processInfo.operatingSystemVersion
     var providers: ProviderList?
     /// The models of each provider that has been in use.
     var models: [String: ModelList] = [:]
@@ -159,16 +212,17 @@ enum Permission: String, CaseIterable, Identifiable {
         voice = defaults.bool(forKey: "voice")
         onboarded = defaults.bool(forKey: "onboarded")
         setupStep = SetupStep(rawValue: defaults.integer(forKey: "setupStep")) ?? .permissions
+        askedBefore = Set(Permission.allCases.filter { defaults.bool(forKey: "asked \($0.rawValue)") })
         telemetry.cleared = { [chat] in chat.messages = [] }
     }
 
     var missing: [Permission] { Permission.allCases.filter { $0.required && !granted.contains($0) } }
 
     func refreshPermissions() {
-        let now = Set(Permission.allCases.filter(\.granted))
-        guard now != granted else { return }
-        granted = now
-        if setupStep == .permissions, missing.isEmpty { setupStep = .agent }
+        let now = Set(Permission.allCases.filter(\.granted)), chosen = now.contains(.accessibility) && !mayControlEveryApp()
+        guard now != granted || chosen != chosenAppsOnly else { return }
+        (granted, chosenAppsOnly) = (now, chosen)
+        if setupStep == .permissions, missing.isEmpty, !chosen { setupStep = .agent }
     }
 
     /// Calls the server, then reads the provider list again; a failure becomes `problem`.
@@ -213,7 +267,29 @@ enum Permission: String, CaseIterable, Identifiable {
         let again = p == .microphone ? AVCaptureDevice.authorizationStatus(for: .audio) != .notDetermined : defaults.bool(forKey: key)
         defaults.set(true, forKey: key)
         ask(p)
-        if again, p != .accessibility { open(p.settingsURL) }
+        // Up to 27.2 the question of macOS leads there itself.
+        if p == .accessibility ? system.hasOverride : again { open(p.settingsURL) }
+    }
+
+    /// The missing permissions that can have an old entry.
+    var stale: [Permission] { missing.filter(askedBefore.contains) }
+
+    /// Clears moonwalk's own entries of `stale`, then asks for the first one again and opens its page.
+    func clearStale(_ id: String? = Bundle.main.bundleIdentifier, run: @escaping @Sendable ([String]) -> Bool = tccutil,
+                    ask: (Permission) -> Void = { $0.request() }, open: (URL) -> Void = { openOutside($0) }) async {
+        problem = nil
+        for p in stale {
+            let calls = p.clearing(id, on: system)
+            // The second one only exists for chosen apps.
+            guard !calls.isEmpty, await Task.detached(operation: { calls.map(run) }).value[0] else {
+                return problem = "macOS did not clear the entry for \(p.name(on: system))." + (calls.isEmpty ? "" : " In Terminal: tccutil \(calls[0].joined(separator: " "))")
+            }
+        }
+        let first = stale.first
+        askedBefore = []
+        guard let first else { return }
+        ask(first)
+        open(first.settingsURL)
     }
 
     /// A message for the settings window from the events channel.
@@ -418,7 +494,7 @@ struct Ignored: Decodable { init(from decoder: any Decoder) {} }
         case .failed(let why): island.model.notice = why
         case .ready(let port):
             if live, !model.missing.isEmpty {
-                return island.model.notice = "needs \(model.missing.map(\.rawValue).formatted()) permission"
+                return island.model.notice = "needs \(model.missing.map { $0.name(on: model.system) }.formatted()) permission"
             }
             island.model.notice = nil
             if session == nil || connectedPort != port { connect(port) }

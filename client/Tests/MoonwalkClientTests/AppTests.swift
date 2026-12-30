@@ -818,6 +818,79 @@ private final class SignInServer: URLProtocol {
     #expect(did == ["ask Screen Recording", "ask Screen Recording", "Privacy_ScreenCapture", "ask Accessibility", "ask Accessibility"])
 }
 
+private func macOS(_ major: Int, _ minor: Int = 0) -> OperatingSystemVersion { .init(majorVersion: major, minorVersion: minor, patchVersion: 0) }
+
+@Test func thePermissionToClickHasTheNameOfTheSystem() {
+    let names = [macOS(26, 6), macOS(27), macOS(27, 2), macOS(27, 3), macOS(27, 4), macOS(28)].map { Permission.accessibility.name(on: $0) }
+    #expect(names == ["Accessibility"] + Array(repeating: "Device Control and Data Access", count: 2) + Array(repeating: "System & App Protection Override", count: 3))
+    #expect(Permission.screen.name(on: macOS(28)) == "Screen Recording")
+}
+
+/// From 27.3 on, the question of macOS does not lead to the page.
+@MainActor @Test func allowOpensThePageOfTheOverride() {
+    let m = AppModel(defaults: TestDefaults())
+    for (version, page) in [(macOS(27, 2), []), (macOS(27, 3), ["Privacy_Accessibility"])] {
+        var opened: [String] = []
+        m.system = version
+        m.allow(.accessibility, ask: { _ in }, open: { opened.append($0.query() ?? "") })
+        #expect(opened == page)
+    }
+}
+
+/// Chosen apps only is a hint, never a reason to stop.
+@MainActor @Test func chosenAppsHoldNobodyUp() {
+    let m = AppModel(defaults: TestDefaults())
+    (m.system, m.granted, m.chosenAppsOnly) = (macOS(27, 3), [.accessibility, .screen, .input], true)
+    #expect(m.done(.permissions) && m.missing.isEmpty)
+    #expect(AXIsProcessTrusted() || !mayControlEveryApp())
+}
+
+/// tccutil without an app's id clears the entries of every app.
+@Test func onlyMoonwalksOwnEntriesAreCleared() {
+    let v = macOS(27, 3)
+    for p in Permission.allCases {
+        for id in [nil, "", " ", "moonwalk", "local.moonwalk.app All", "-", "a..b", "local.*"] { #expect(p.clearing(id, on: v).isEmpty) }
+        for call in p.clearing("local.moonwalk.app", on: v) { #expect(call.count == 3 && call[0] == "reset" && call[1] != "All" && call[2] == "local.moonwalk.app") }
+    }
+    #expect(Permission.accessibility.clearing("local.moonwalk.app", on: v).map { $0[1] } == ["Accessibility", "AccessibilityPerTarget"])
+    #expect(Permission.accessibility.clearing("local.moonwalk.app", on: macOS(27, 2)).map { $0[1] } == ["Accessibility"])
+}
+
+@MainActor @Test func anOldEntryIsClearedAndAskedForAgain() async {
+    let d = TestDefaults()
+    d.set(true, forKey: "asked Accessibility")
+    d.set(true, forKey: "asked Input Monitoring")
+    d.set(true, forKey: "asked Screen Recording")
+    func model(_ change: (AppModel) -> Void = { _ in }) -> AppModel {
+        let m = AppModel(defaults: d)
+        (m.system, m.granted) = (macOS(27, 3), [.screen])
+        change(m)
+        return m
+    }
+    let ran = Log<String>()
+    var did: [String] = []
+    func clear(_ m: AppModel, id: String? = "local.moonwalk.app", fails: String = "") async {
+        await m.clearStale(id, run: { ran.add($0.joined(separator: " ")); return $0[1] != fails },
+                           ask: { did.append("ask \($0.rawValue)") }, open: { did.append($0.query() ?? "") })
+    }
+    // What is granted stays, and chosen apps not being there is no fault.
+    let m = model()
+    #expect(m.stale == [.accessibility, .input])
+    await clear(m, fails: "AccessibilityPerTarget")
+    #expect(ran.all == ["reset Accessibility local.moonwalk.app", "reset AccessibilityPerTarget local.moonwalk.app", "reset ListenEvent local.moonwalk.app"])
+    #expect(did == ["ask Accessibility", "Privacy_Accessibility"] && m.problem == nil && m.stale.isEmpty)
+
+    let failed = model()
+    await clear(failed, fails: "Accessibility")
+    #expect(failed.problem?.contains("tccutil reset Accessibility local.moonwalk.app") == true && did.count == 2 && !failed.stale.isEmpty)
+    let nameless = model()
+    let before = ran.all.count
+    await clear(nameless, id: nil)
+    #expect(nameless.problem != nil && ran.all.count == before && did.count == 2)
+
+    #expect(AppModel(defaults: TestDefaults()).stale.isEmpty)
+}
+
 /// Settings scroll to a group again when it is asked for a second time.
 @MainActor @Test func settingsGoToTheSameGroupTwice() async throws {
     let m = AppModel(defaults: TestDefaults())

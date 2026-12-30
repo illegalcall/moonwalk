@@ -30,7 +30,7 @@ Apple has checked the app for malware. macOS asks once whether you want to open 
 
 | Permission | Why |
 |---|---|
-| Accessibility | To read the controls on the screen, click and type |
+| Accessibility (macOS 27.0 to 27.2: Device Control and Data Access, from 27.3: System & App Protection Override) | To read the controls on the screen, click and type |
 | Screen Recording | To see the screen |
 | Input Monitoring | To stop with Escape, and to wait a moment while you use the mouse or keyboard |
 | Microphone | Only if you talk to it |

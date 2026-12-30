@@ -453,6 +453,33 @@ struct MacPane: View {
     }
 }
 
+/// The way through the page of macOS 27.3, where the app has to be added by hand and the choice macOS offers first is not enough.
+struct OverrideSteps: View {
+    let chosenAppsOnly: Bool
+
+    static func lines(chosenAppsOnly: Bool) -> [String] {
+        [chosenAppsOnly ? "Remove moonwalk with −, then click + and choose it again." : "Click + and choose moonwalk, or Choose App if it is not there.",
+         "Click Override System Protections, not Choose Apps.",
+         "Click OK at each of the five warnings, then Allow System & App Protection Override.",
+         "Enter your password and click Modify Settings."]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if chosenAppsOnly { Text("moonwalk cannot work in your other apps").font(W.body) }
+            ForEach(Array(Self.lines(chosenAppsOnly: chosenAppsOnly).enumerated()), id: \.offset) { i, line in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("\(i + 1)").font(W.secondary.monospacedDigit()).foregroundStyle(W.dim).accessibilityHidden(true)
+                    Text(line).font(W.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Text("Override: full control of your Mac. Choose Apps: only the apps you pick.").font(W.small).foregroundStyle(W.dim)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(padding: 14)
+    }
+}
+
 struct PermissionsPane: View {
     let model: AppModel
     /// The first setup asks for the microphone with the talking, and points at one permission after the other.
@@ -462,18 +489,29 @@ struct PermissionsPane: View {
         VStack(alignment: .leading, spacing: 6) {
             Rows {
                 ForEach(Permission.allCases.filter { !setup || $0.required }) { p in
-                    SettingRow(title: p.rawValue, detail: p.why) {
-                        if model.granted.contains(p) {
-                            Label("Allowed", systemImage: "checkmark").font(W.secondary).foregroundStyle(W.dim).fixedSize()
-                        } else {
-                            Button("Allow…") { model.allow(p) }.buttonStyle(PillStyle(strong: !setup || p == model.missing.first)).accessibilityLabel("Allow \(p.rawValue)")
+                    VStack(alignment: .leading, spacing: 0) {
+                        SettingRow(title: p.name(on: model.system), detail: p.why) {
+                            if model.granted.contains(p) {
+                                Label(p == .accessibility && model.chosenAppsOnly ? "Chosen apps only" : "Allowed", systemImage: "checkmark").font(W.secondary).foregroundStyle(W.dim).fixedSize()
+                            } else {
+                                Button("Allow…") { model.allow(p) }.buttonStyle(PillStyle(strong: !setup || p == model.missing.first)).accessibilityLabel("Allow \(p.name(on: model.system))")
+                            }
+                            Button { openOutside(p.settingsURL) } label: { Image(systemName: "arrow.up.forward") }
+                                .buttonStyle(RoundStyle())
+                                .help("Open System Settings")
+                                .accessibilityLabel("Open System Settings at \(p.name(on: model.system))")
                         }
-                        Button { openOutside(p.settingsURL) } label: { Image(systemName: "arrow.up.forward") }
-                            .buttonStyle(RoundStyle())
-                            .help("Open System Settings")
-                            .accessibilityLabel("Open System Settings at \(p.rawValue)")
+                        if p == .accessibility, model.system.hasOverride, model.chosenAppsOnly || !model.granted.contains(p) {
+                            OverrideSteps(chosenAppsOnly: model.chosenAppsOnly).padding(.bottom, 12)
+                        }
                     }
                 }
+            }
+            if !model.stale.isEmpty {
+                Notice(title: "Is moonwalk allowed there already?", detail: "Then macOS still has the entry of an older version. This removes it and asks again.") {
+                    Button("Ask again") { Task { await model.clearStale() } }.buttonStyle(PillStyle()).accessibilityLabel("Remove moonwalk's old entries and ask again")
+                }
+                .padding(.vertical, 8)
             }
             if setup || !model.missing.isEmpty {
                 Text(setup ? "After Screen Recording, macOS asks once more whether moonwalk may directly access your screen and audio. Choose Allow."

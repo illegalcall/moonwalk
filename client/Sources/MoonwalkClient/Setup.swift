@@ -10,7 +10,7 @@ enum SetupStep: Int, CaseIterable {
     var name: String { ["Permissions", "Agent", "Talking", "First request"][rawValue] }
     var title: String { ["Let moonwalk use your Mac", "Choose who does the thinking", "Talk to it, if you like", "Ask for something"][rawValue] }
     var detail: String {
-        ["Switch moonwalk on in System Settings, once for each. macOS may open moonwalk again; you go on where you were.",
+        ["Allow moonwalk in System Settings, once for each. macOS may open moonwalk again; you go on where you were.",
          "You can change it later in Settings.", "You can also type everything.", "Type a request, or take one of these."][rawValue]
     }
 }
@@ -130,7 +130,7 @@ struct SetupView: View {
         } else {
             Rows {
                 ForEach(open, id: \.self) { s in
-                    SettingRow(title: s == .agent ? "An agent is still missing" : "Still needed: \(model.missing.map(\.rawValue).formatted())") {
+                    SettingRow(title: s == .agent ? "An agent is still missing" : "Still needed: \(model.missing.map { $0.name(on: model.system) }.formatted())") {
                         Button("Go there") { model.setupStep = s }.buttonStyle(PillStyle(strong: true)).accessibilityLabel("Go to \(s.name)")
                     }
                 }

@@ -103,8 +103,8 @@ if scopeGuard == nil, allowedApps?.isDisjoint(with: ["Safari", "Google Chrome", 
 }
 let missing = missingPermissions()
 if !missing.isEmpty { print("[moonwalk] missing permissions: \(missing.joined(separator: ", "))") }
-if live && missing.contains("Accessibility") {
-    print("[moonwalk] --live needs Accessibility to post events; grant it and retry")
+if live && !AXIsProcessTrusted() {
+    print("[moonwalk] --live needs the permission to control other apps; grant it and retry")
     exit(1)
 }
 print("[moonwalk] mode: \(live ? "LIVE, commands move the mouse and type" : "dry-run, commands are logged and nacked")")

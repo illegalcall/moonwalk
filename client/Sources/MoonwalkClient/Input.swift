@@ -613,7 +613,7 @@ final class TakeoverTap: @unchecked Sendable {
 public func missingPermissions() -> [String] {
     var missing: [String] = []
     if !CGPreflightScreenCaptureAccess() { missing.append("Screen Recording") }
-    if !AXIsProcessTrusted() { missing.append("Accessibility") }
+    if !AXIsProcessTrusted() { missing.append(Permission.accessibility.name()) }
     if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized { missing.append("Microphone") }
     if !CGPreflightListenEventAccess() { missing.append("Input Monitoring") }
     return missing

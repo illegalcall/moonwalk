@@ -46,12 +46,27 @@ If you want to build it again later, run `client/setup-dev-cert.sh` once before 
 
 A window leads through four steps. You can click any of them and skip what you want to do later. Meanwhile Moonwalk downloads its parts, about 70 MB.
 
-1. **Permissions.** Click "Allow…" at Accessibility, Screen Recording and Input Monitoring, and switch moonwalk on in System Settings each time. macOS may open Moonwalk again; it goes on where you were. After Screen Recording, macOS asks once more whether moonwalk may directly access your screen and audio. Choose "Allow". The question can lie over the setup window, and macOS can ask it again later.
+1. **Permissions.** Click "Allow…" at each of the three and allow moonwalk in System Settings. The first one, to click and type, has another name in each macOS: Accessibility in macOS 26, Device Control and Data Access from 27.0 to 27.2, and System & App Protection Override from 27.3 on, where it takes [more steps](#the-permission-to-click-and-type-from-macos-273-on). The others are Screen Recording and Input Monitoring. macOS may open Moonwalk again; it goes on where you were. After Screen Recording, macOS asks once more whether moonwalk may directly access your screen and audio. Choose "Allow". The question can lie over the setup window, and macOS can ask it again later.
 2. **Agent.** If Claude Code or Codex on your Mac already works, the window takes it and goes on. Any other agent waits until you set it up there or click "Use". If Claude Code is missing, the window shows one line that installs it and signs you in. Click "Copy and open Terminal", paste the line there and press Return. It downloads for a few minutes and shows nothing meanwhile. Then your browser opens to sign in. Moonwalk notices by itself when you are done. "Other agents" has the rest.
 3. **Talking**, if you like. "Talk to moonwalk" asks for the microphone and downloads a speech model of about 390 MB. Without it you type everything.
 4. **First request.** Type one, or click "Try" at an example.
 
 You can close the window at any time. Before the setup is over it comes back at the next start. "Set Up Again…" in the moonwalk menu opens it at any time.
+
+### The permission to click and type, from macOS 27.3 on
+
+A permission you gave before the update to 27.3 stays. To give it anew, click "Allow…" and do this on the page that opens, Privacy & Security > System & App Protection Override:
+
+1. Click + and choose moonwalk under "Recently Requested". If it is not there, click "Choose App…" and take it from Applications.
+2. Click "Override System Protections". [Apple's page](https://support.apple.com/en-us/149699) calls it "Bypass System Protections".
+3. macOS names five things moonwalk can then do. Click "OK" on each, then "Allow System & App Protection Override".
+4. Enter your password and click "Modify Settings".
+
+Moonwalk then has full control of your Mac and can read what is in every app. macOS shows a sign in the menu bar while it controls another app.
+
+macOS also offers "Choose Apps". That is not enough: macOS then keeps Moonwalk out of all other apps. To change it, select moonwalk in the list, remove it with − and begin again at step 1.
+
+"Accessibility" is a page of its own since 27.3. It is for screen readers and similar programs; Moonwalk does not belong there.
 
 ## 4. Claude Code by hand
 
@@ -140,7 +155,7 @@ The model has to work with a context of at least 16,384 tokens; Moonwalk asks fo
 | Claude stays "Not installed" or "Not signed in" | Do the steps of section 4 one at a time and read what Terminal says |
 | An agent "is at its limit" | Wait until the time it names, or choose another agent |
 | "runs with a context of … tokens" | Load the local model with a context of 16,384 or more |
-| A permission is on, but Moonwalk says it is missing | Quit Moonwalk, run `tccutil reset All local.moonwalk.app`, open it and allow again. This happens after a new build without the certificate, and it can happen after a new download or when you change between your own build and the download |
+| A permission is on, but Moonwalk says it is missing | Click "Ask again" in Settings, under Permissions, then allow it again. macOS kept the entry of an older version. This happens after a new build without the certificate, after the change from version 0.1.0, and when you change between your own build and the download. If there is no such button, quit Moonwalk, run `tccutil reset All local.moonwalk.app` and open it again |
 | Control+Space does nothing | Another app may use it. Settings, under Talking, shows the keys in use |
 | Anything else | The logs are in `~/Library/Logs/moonwalk` and `~/Library/Application Support/moonwalk/server.log`. They can contain your requests, so read them before you send them to anybody |
 
