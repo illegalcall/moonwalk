@@ -6,7 +6,7 @@ import pytest
 
 import memory
 import server
-from directed import control, parse
+from directed import control, parse, place
 from claude_cli import _reply, parse_action, parse_step
 
 APPS = ["Google Chrome", "Safari", "Finder", "TextEdit", "Foo Beta", "Foo Notes", "System Settings"]
@@ -36,6 +36,50 @@ C = lambda n, r=None: {"action": "click", "name": n, "role": r}
 ])
 def test_parse(text, want):
     assert parse(text, APPS) == want
+
+
+@pytest.mark.parametrize("text, want", [
+    ("scroll down more", (None, [{"action": "scroll", "dx": 0, "dy": 600}])), ("scroll up a little more", (None, [{"action": "scroll", "dx": 0, "dy": -600}])),
+    ("scroll to the end", None),  # cmd+down opens the selected item in Finder
+    ("zoom in a bit", (None, [{"action": "zoom", "dir": "in"}])),
+    ("bring up Safari", ("Safari", [])), ("pull up youtube", (None, [{"action": "open_url", "url": "https://www.youtube.com"}])),
+    ("press command S", (None, [S("save")])), ("press cmd+t", (None, [S("new_tab")])), ("minimize this", (None, [{"action": "key", "keys": ["cmd", "m"]}])),
+    ("bring up the kids", None), ("scroll down more slowly", None), ("scroll down until the end", None), ("zoom in on the map", None),
+])
+def test_parse_more_ways_to_say_it(text, want):
+    assert parse(text, APPS) == want
+
+
+@pytest.mark.parametrize("text", ["press command W", "press command Q", "press command shift S"])
+def test_a_spelled_shortcut_that_closes_or_is_not_known_is_only_the_name_of_a_control(text):
+    assert [st["action"] for st in parse(text, APPS)[1]] == ["click"]  # no control has it, so the planner gets it
+
+
+SITE_AX = {"e1": {"role": "AXLink", "name": "Billing"}, "e2": {"role": "AXRadioButton", "name": "Issues"}, "e3": {"role": "AXButton", "name": "Reports"},
+           "e4": {"role": "AXLink", "name": "Docs"}, "e5": {"role": "AXLink", "name": "Docs"}, "e6": {"role": "AXLink", "name": "Off", "enabled": False},
+           "e7": {"role": "AXLink", "name": "Delete account"}, "e8": {"role": "AXLink", "name": "Prize", "foreign": True},
+           "e9": {"role": "AXLink", "name": "Team"}, "e10": {"role": "AXButton", "name": "Team"}, "e11": {"role": "AXStaticText", "name": "Plans"}}
+
+
+@pytest.mark.parametrize("text, front, want", [
+    ("open Billing", "Safari", "e1"), ("Please go to the billing page.", "Safari", "e1"), ("switch to the Issues tab", "Safari", "e2"),
+    ("show the Issues tab", "Safari", "e2"), ("open Reports", "System Settings", "e3"), ("show the Reports settings", "System Settings", "e3"),
+    # The planner's: a button, two of a name, one that is off, a risky one, another site's, a link and a button, a text, more words, showing.
+    ("open Reports", "Safari", None), ("open Docs", "Safari", None), ("open Off", "Safari", None), ("open Delete account", "Safari", None),
+    ("open Prize", "Safari", None), ("open Team", "Safari", None), ("open Plans", "Safari", None), ("open the Billing settings", "Safari", None),
+    ("go to the Billing tab", "Safari", None), ("open Billing and pay it", "Safari", None), ("open the last bill in Billing", "Safari", None),
+    ("show me Billing", "Safari", None), ("show Billing", "Safari", None), ("don't open Billing", "Safari", None), ("open bill", "Safari", None),
+])
+def test_place_needs_one_exact_link_or_tab(text, front, want):
+    assert place(text, SITE_AX, front) == want
+
+
+def test_a_place_on_the_screen_opens_without_the_planner():
+    s, cmds, said = talk("open Billing", ax=SITE_AX)
+    assert [(c["action"], c["target"], c["hit_test"]) for c in cmds] == [("click", "e1", True)]
+    assert said == ["Clicked Billing."] and s.model.asked == []
+    s, cmds, said = talk("open Team", ax=SITE_AX)
+    assert cmds == [] and s.model.asked == [("open Team", [])]
 
 
 def test_control_needs_one_exact_enabled_match():

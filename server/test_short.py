@@ -173,9 +173,12 @@ def test_planner_first(monkeypatch):
     ("click 2", click("e2")), ("`double 1`", click("e1", count=2)), ("click 100 50", {"action": "click", "x": 210, "y": 100}),
     ("drag 1 > 2", {"action": "drag", "target": "e1", "to_target": "e2"}), ("key cmd+Z", {"action": "key", "keys": ["cmd", "z"]}),
     ("open Notes", {"action": "open_app", "app": "Notes"}), ("type 3 eggs", {"action": "type", "text": "3 eggs"}),
-    ("claude", None), ("click 9", None), ("click", None), ("I would click 2", None), ("", None)])
+    ("claude", None), ("scroll down", None), ("click 9", None), ("click", None), ("I would click 2", None), ("", None)])
 def test_answers(answer, want):
-    assert short.step_of(answer, ["e1", "e2"], View(10, 0, 2, 2)) == want
+    step = short.step_of(answer, ["e1", "e2"], View(10, 0, 2, 2))
+    assert step == want
+    if step:  # else it does not run, and the plan waits for it
+        claude_cli.parse_step(step, 1, SCREEN)
 
 
 def test_the_list_says_what_is_in_a_frame_of_another_site():

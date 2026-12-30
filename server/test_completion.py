@@ -1,8 +1,14 @@
 import asyncio
+import json
+import sys
+import time
 
+import av
 import pytest
 
 import claude_cli
+import server
+from results import has_settled, shows_a_page
 from test_claude_cli import MAIL, make_session, run
 from test_plan import plan_session, sent, turns
 
@@ -62,6 +68,130 @@ def test_observation_waits_for_new_state(monkeypatch):
         s.ax_version += 1
         assert await task
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('result,settled', [
+    ({'ok': True, 'settle_ms': 310}, True), ({'ok': True, 'settle_ms': 310, 'load': {'state': 'done', 'ms': 900}}, True),
+    ({'ok': True, 'settle_ms': 310, 'load': {'state': 'loading'}}, False), ({'ok': True, 'settle_ms': 310, 'changed': False}, False),
+    ({'ok': True}, False), ({'ok': False, 'settle_ms': 310}, False)])
+def test_has_settled(result, settled):
+    assert has_settled(result) is settled
+
+
+@pytest.mark.parametrize('elements, app, page', [
+    ({'e1': {'role': 'AXButton'}}, 'Mail', False), ({'e1': {'role': 'AXButton'}, 'e2': {'role': 'AXLink'}}, 'Slack', True),
+    ({'e1': {'role': 'AXButton'}}, 'Google Chrome', True), ({}, 'Mail', True)])
+def test_a_window_that_can_show_a_web_page_keeps_the_full_wait(elements, app, page):
+    assert shows_a_page(elements, app) is page
+
+
+FIRST, SECOND = [{'plan': [{'action': 'click', 'target': 'e1'}]}, {'plan': [{'action': 'key', 'keys': ['down'], 'check': {'contains': 'x'}}], 'finish': 'Done'}]
+
+
+def picture(shade, spot=False):
+    image = av.VideoFrame(320, 192, 'yuv420p')
+    for plane, value in zip(image.planes, (shade, 128, 128)):
+        plane.update(bytes([value]) * plane.buffer_size)
+    if spot:
+        rows = bytearray(bytes(image.planes[0]))
+        rows[5000] = shade + 60
+        image.planes[0].update(bytes(rows))
+    return image
+
+
+def after_a_step(monkeypatch, tmp_path, late=None, at=0.0, repeat=0.7, elements=(), stills=True, delay=0.0, still_lost=False, replies=None):
+    """A task whose first step has settled. `at` seconds after its result comes `late`: elements, "picture", "spot" or "stop"; the still screen
+    sends its last frame again `repeat` seconds after the result. Returns the session, and when each turn and plan went out after the result."""
+    monkeypatch.setenv('FAKE_DELAYS', str(delay))
+    s = plan_session(monkeypatch, tmp_path, replies or [FIRST, SECOND, SECOND], shows=True)
+    s.sends_stills, s.model.frames, s.model.short = stills, 2, None
+    s.model.observe_after = claude_cli.ClaudeCLI.observe_after.__get__(s.model)  # make_session replaces it
+    shown, ran, log, stills_sent = [picture(100)], [], [], []
+    s.frame = server.Frame(shown[0], time.monotonic(), 1)
+    s.on_message(json.dumps({'type': 'ax.diff', 'changed': list(elements)}))
+
+    async def still(look=False):
+        stills_sent.append(look)
+        return None if look and still_lost else server.Frame(shown[0], time.monotonic(), 1)
+    s.still = still
+    send, start = s.channel.send, s.model.start_call
+
+    def again():
+        s.frame = server.Frame(shown[0], time.monotonic(), 1)
+
+    def change():
+        if late in ('picture', 'spot'):
+            shown[0] = picture(180) if late == 'picture' else picture(100, True)
+            again()
+        elif late == 'stop':
+            s.on_message('{"type":"user.takeover"}')
+        else:
+            s.on_message(json.dumps({'type': 'ax.diff', 'added': [{'id': 'late', 'role': 'AXStaticText', 'name': 'Came late'}]}))
+
+    def sends(raw):
+        m = json.loads(raw)
+        if m['type'] == 'computer.plan':
+            if ran:
+                log.append(('plan', time.monotonic() - ran[0]))
+            else:
+                ran.append(time.monotonic())
+                loop = asyncio.get_running_loop()
+                loop.call_later(repeat, again)
+                if late:
+                    loop.call_later(at, change)
+        send(raw)
+
+    async def start_call(content, *more):
+        if ran:
+            log.append(('turn', time.monotonic() - ran[0]))
+        return await start(content, *more)
+    s.channel.send, s.model.start_call = sends, start_call
+    asyncio.run(run(s, 'open it'))
+    return s, log, stills_sent
+
+
+def test_the_next_call_starts_at_once_on_a_still_screen_and_its_steps_wait_for_the_frame(monkeypatch, tmp_path):
+    s, log, _ = after_a_step(monkeypatch, tmp_path)
+    assert [what for what, _ in log] == ['turn', 'plan'] and len(turns(tmp_path)[1]) == 2
+    assert 0.15 < log[0][1] < 0.6 and log[1][1] >= 0.69
+
+
+@pytest.mark.parametrize('late', ['elements', 'picture', 'spot'])
+@pytest.mark.parametrize('at', [0.05, 0.3, 0.5, 0.65])
+def test_a_change_that_comes_late_is_in_the_turn_that_acts(monkeypatch, tmp_path, late, at):
+    s, log, _ = after_a_step(monkeypatch, tmp_path, late, at)
+    told = turns(tmp_path)[1]
+    assert log[-1][0] == 'plan' and [what for what, _ in log].count('plan') == 1
+    assert log[-2][1] >= at, 'the turn whose plan ran began before the change'
+    assert ('Came late' in told[-1]) is (late == 'elements')
+    if at > 0.25:
+        assert len(told) == 3 and 'the screen changed just after your last step' in told[-1]
+
+
+def test_an_answer_written_before_a_late_change_is_not_told(monkeypatch, tmp_path):
+    s, *_ = after_a_step(monkeypatch, tmp_path, 'elements', 0.5, replies=[
+        FIRST, {'done': True, 'message': 'Nothing came', 'outcome': 'observed'}, {'done': True, 'message': 'It came', 'outcome': 'observed'}])
+    assert [m['text'] for m in sent(s, 'agent.message')] == ['It came']
+    assert all(m['text'] != 'Nothing came' for m in sent(s, 'agent.message.partial'))
+
+
+@pytest.mark.parametrize('why', [
+    {'stills': False}, {'elements': [{'id': 'e1', 'role': 'AXLink', 'name': 'To'}]},
+    {'elements': [{'id': 'e2', 'role': 'AXTextField', 'name': 'To', 'focused': True}]}])
+def test_where_a_late_change_is_common_or_cannot_be_seen_the_call_waits_as_before(monkeypatch, tmp_path, why):
+    s, log, looks = after_a_step(monkeypatch, tmp_path, **why)
+    assert log[0][0] == 'turn' and log[0][1] >= 0.69 and True not in looks
+
+
+def test_without_a_picture_to_compare_the_planner_looks_again(monkeypatch, tmp_path):
+    s, log, _ = after_a_step(monkeypatch, tmp_path, still_lost=True)
+    assert [what for what, _ in log] == ['turn', 'turn', 'plan'] and log[1][1] >= 0.69
+
+
+def test_a_stop_while_the_reply_is_held_runs_nothing(monkeypatch, tmp_path):
+    s, log, _ = after_a_step(monkeypatch, tmp_path, 'stop', 0.5, repeat=1.5)
+    assert [what for what, _ in log] == ['turn'] and len(sent(s, 'computer.plan')) == 1
+    assert sent(s, 'agent.message')[-1]['text'] == 'stopped: user takeover'
 
 
 def test_restart_drops_cache_and_old_reply(monkeypatch):

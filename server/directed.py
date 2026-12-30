@@ -1,5 +1,5 @@
 """Instructions that name everything they need run here, without a model call: open an app, click a control by its name,
-find on page, zoom, scroll, tabs, navigation, save, undo and copy, in English or Spanish.
+open a link or tab by its name, find on page, zoom, scroll, tabs, navigation, save, undo and copy, in English or Spanish.
 
 parse() is strict: it returns None unless it understands every word, and the planner then gets the instruction. run()
 stops at the first thing that is not certain and tells the planner what was already done."""
@@ -8,6 +8,7 @@ import re
 import time
 
 from observation import CHANGE_TIMEOUT_S, UNCHANGED, UNCONFIRMED, Observation, no_change
+from safety import needs_review
 
 SHORTCUTS = {name: phrases.split("|") for name, phrases in {
     "new_tab": "new tab|open a new tab|open new tab|nueva pestaña|abre una nueva pestaña|abre una pestaña nueva",
@@ -27,7 +28,12 @@ SHORTCUTS = {name: phrases.split("|") for name, phrases in {
     "paste": "paste|paste it|paste that|pega|pegar|pégalo",
 }.items()}
 BY_PHRASE = {p: name for name, ps in SHORTCUTS.items() for p in ps}
+# "press command S" is that shortcut by name. Those that close or quit something are left out: the planner's are held.
+SPELLED = re.compile(r"(?:press|hit|pulsa) (?:cmd|command|⌘)[ +-]*([a-z])", re.I)
+BY_LETTER = {"t": "new_tab", "r": "reload", "s": "save", "z": "undo", "c": "copy", "v": "paste", "a": "select_all"}
 ZOOM = {"zoom in": "in", "zoom out": "out", "reset zoom": "reset", "reset the zoom": "reset", "actual size": "reset",
+        "zoom in a bit": "in", "zoom in a little": "in", "zoom in more": "in", "zoom in again": "in",
+        "zoom out a bit": "out", "zoom out a little": "out", "zoom out more": "out", "zoom out again": "out",
         "acerca": "in", "aleja": "out", "acércate": "in", "aléjate": "out"}
 SCROLL = {"down": (0, 600), "up": (0, -600), "right": (600, 0), "left": (-600, 0),
           "abajo": (0, 600), "arriba": (0, -600), "derecha": (600, 0), "izquierda": (-600, 0)}
@@ -41,7 +47,9 @@ KEY_PHRASES = {
     "go to top": ["cmd", "up"], "go to the top": ["cmd", "up"],
     "scroll to bottom": ["cmd", "down"], "scroll to the bottom": ["cmd", "down"],
     "go to bottom": ["cmd", "down"], "go to the bottom": ["cmd", "down"],
-    "minimize": ["cmd", "m"], "minimize window": ["cmd", "m"], "minimize this window": ["cmd", "m"],
+    "scroll to the top of the page": ["cmd", "up"], "scroll to the bottom of the page": ["cmd", "down"],
+    "scroll to the end of the page": ["cmd", "down"],
+    "minimize": ["cmd", "m"], "minimize this": ["cmd", "m"], "minimize window": ["cmd", "m"], "minimize this window": ["cmd", "m"],
     "minimize the window": ["cmd", "m"], "minimiza": ["cmd", "m"], "minimiza la ventana": ["cmd", "m"],
     "hide": ["cmd", "h"], "hide app": ["cmd", "h"], "hide this app": ["cmd", "h"], "hide the app": ["cmd", "h"],
 }
@@ -81,8 +89,12 @@ TAB = re.compile(r"(?:(?:go|switch|jump|move) to |open |show )?(?:the )?"
 FIND = re.compile(r"(?:find|search for|look for|busca)(?: the (?:words?|text|phrase)| la palabra| el texto)? (.+?) (?:on|in|en) (?:this|the|esta|la) (?:page|p[aá]gina)"
                   r"|find (?:on|in) (?:this |the )?page (.+)", re.I)
 CLICK = re.compile(r"(?:click|press|tap|hit|haz clic en|pulsa)(?: on)?(?: the| el| la)? (.+)", re.I)
-SCROLL_RE = re.compile(r"(?:scroll|desplaza|baja|sube)(?: (?:hacia )?(\w+))?(?: a (?:bit|little)| un poco)?", re.I)
-OPEN = re.compile(r"(?:open|launch|start|switch to|go to|abre|[aá]breme|inicia|lanza)(?: up)? (.+)", re.I)
+SCROLL_RE = re.compile(r"(?:scroll|desplaza|baja|sube)(?: (?:hacia )?(\w+))?(?: (?:a (?:bit|little)(?: more)?|some more|more|again|further)| un poco)?", re.I)
+OPEN = re.compile(r"(?:open|launch|start|switch to|go to|bring up|pull up|switch over to|abre|[aá]breme|inicia|lanza)(?: up)? (.+)", re.I)
+# "open Billing", "go to the Issues tab", "show the Battery settings": something that is on the screen, by its name.
+PLACE = re.compile(r"(?:(?P<verb>open|go to|switch to|abre)(?: up)?|show(?= .+ (?:settings|tab)$))(?: (?:the|el|la))? "
+                   r"(?P<name>.+?)(?: (?P<kind>settings|tab|page|section))?", re.I)
+PLACES = {"AXLink", "AXRadioButton", "AXTab", "AXTabButton"}  # these show something else and change nothing
 WITH_APP = [re.compile(r"(?:in|en) (?P<app>.+?)(?:, | )(?P<rest>(?:click|press|tap|hit|find|search|look|scroll|zoom|open a|new|close|reload|refresh|go|save|undo|redo|copy|"
                        r"select|haz|pulsa|busca|abre una|nueva|cierra|recarga|guarda|copia|acerca|aleja|baja|sube).*)", re.I),
             re.compile(r"(?:open|launch|switch to|go to|abre|inicia) (?P<app>.+?)(?:,? and(?: then)? |, then |, | y (?:luego )?)(?P<rest>.+)", re.I),
@@ -113,6 +125,8 @@ def clause(text):
         return {"action": "shortcut", "name": BY_PHRASE[low]}
     if low in KEY_PHRASES:
         return {"action": "key", "keys": list(KEY_PHRASES[low])}
+    if (m := SPELLED.fullmatch(t)) and (name := BY_LETTER.get(m[1].lower())):
+        return {"action": "shortcut", "name": name}
     if low in ZOOM:
         return {"action": "zoom", "dir": ZOOM[low]}
     if m := FIND.fullmatch(t):
@@ -143,11 +157,34 @@ def clauses(text):
     return [one] if one else None
 
 
-def parse(text, apps):
-    """(app to have in front or None, steps), or None when the planner should handle `text`. `apps` are installed names."""
+def bare(text):
+    """The request without its polite words."""
     t = " ".join(text.split()).strip(" .!?")
     while (u := POLITE.sub("", t).strip(" ,")) != t:
         t = u
+    return t
+
+
+def place(text, elements, front):
+    """The id of the link or tab that `text` asks to open by its whole name, or None unless exactly one enabled control has
+    that name. In System Settings the places are buttons. Nothing that would be held for approval, and nothing in a frame of another site."""
+    if not (m := PLACE.fullmatch(bare(text))):
+        return None
+    settings, kind = front.lower() == "system settings", (m["kind"] or "").lower()
+    if kind == "settings" and not settings:
+        return None  # "open the Bluetooth settings" elsewhere means another app
+    roles = PLACES - {"AXLink"} if kind == "tab" else PLACES | {"AXButton"} if settings else PLACES
+    whole = words(m["name"] + (f" {kind}" if kind else ""))
+    hits = [i for i, e in elements.items() if (n := words(str(e.get("name") or ""))) and n in (words(m["name"]), whole)
+            and (e.get("role") in CLICKABLE or e.get("role") in roles)]
+    if len(hits) != 1 or not (e := elements[hits[0]]).get("enabled", True) or e.get("foreign") or e.get("role") not in roles:
+        return None
+    return None if needs_review({"action": "click", "target": hits[0]}, elements) else hits[0]
+
+
+def parse(text, apps):
+    """(app to have in front or None, steps), or None when the planner should handle `text`. `apps` are installed names."""
+    t = bare(text)
     if not t or len(t) > 160:
         return None
     if (steps := clauses(t)) and not any(s["action"] == "click" and re.search(r" (?:in|en) ", s["name"]) for s in steps):
@@ -214,12 +251,14 @@ async def run(s, text):
     """Runs `text` locally on session `s`. Returns (handled, message): handled False gives the planner the instruction,
     with the message, if any, saying what already happened."""
     parsed = parse(text, s.allowed_apps or s.installed_apps)
+    front = lambda: (s.ax_app or s.frontmost_app or "").lower()
+    if not parsed and (seen := place(text, s.ax, front())):
+        parsed = None, [{"action": "click", "name": s.ax[seen]["name"], "role": None, "target": seen}]
     if not parsed:
         return False, ""
     import server
     app, steps = parsed
     done = []
-    front = lambda: (s.ax_app or s.frontmost_app or "").lower()
     s.active_mode = "directed"
     planned = ([{"action": "open_app", "app": app}] if app and app.lower() != front() else []) + list(steps)
     s.hide_typed(planned, planned=True)
@@ -268,7 +307,7 @@ async def run(s, text):
             step = {**step, "app": s.ax_app or s.frontmost_app}  # the browser in front, not the default one
         if step["action"] == "click":
             wait = 1.5 if done else 0  # only a screen that is still loading is worth waiting for
-            target = await until(lambda: control(s.ax, step["name"], step["role"]), wait)
+            target = step.get("target") or await until(lambda: control(s.ax, step["name"], step["role"]), wait)
             if target in (None, "ambiguous"):
                 return rest()
             before = Observation(s)

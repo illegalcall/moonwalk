@@ -406,6 +406,7 @@ class Session(Execution):
         self.activity = 0  # bumped on every snapshot, diff or ax.activity
         self.activity_at = 0.0  # time.monotonic() of the last one
         self.activity_sent = 0  # activity when the last command was sent
+        self.ax_due = 0.0  # time.monotonic() of an ax.activity whose snapshot or diff has not come
         self.takeover = asyncio.Event()
         self.pending = {}
         self.input_waiting = set()
@@ -672,6 +673,7 @@ class Session(Execution):
         if kind in ("ax.snapshot", "ax.diff", "ax.activity"):
             self.activity += 1
             self.activity_at = time.monotonic()
+            self.ax_due = self.activity_at if kind == "ax.activity" else 0.0
         if kind == "ax.activity":
             pass
         elif kind == "pointer":
@@ -2317,6 +2319,16 @@ class Session(Execution):
     def enqueue(self, item):
         """Queues a request, before a task without an end: nothing would ever come after that."""
         self.queue.insert(next((i for i, other in enumerate(self.queue) if open_ended(other)), len(self.queue)), item)
+
+    def carry_over(self, words):
+        """Words joined a task that ended before a turn of the planner had them: they are the next request."""
+        root, text = self.root, " ".join(words)
+        if all(w in root.unsure for w in words):
+            root.unsure.append(text)  # the planner may still find that they were not for moonwalk
+        print(f"session {root.id}: the task ended without these words, so they come next: {text}", flush=True)
+        root.queue.appendleft((text, "voice" if any(said == words[0] for said, _ in root.spoken) else "typed", None))
+        root.emit_status()
+        root.kick_queue()
 
     async def judge_typed(self, text):
         """Asks the judge what a request typed while a task runs is to that task. It shows as waiting meanwhile."""

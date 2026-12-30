@@ -934,3 +934,88 @@ def test_a_question_about_a_partial_leaves_a_process_for_the_final():
         await j.spare.lock.acquire()
         assert j.free() == 1
     asyncio.run(scenario())
+
+
+WORDS = "And times two."
+PLAIN = "It is seven."  # no JSON: a correction turn follows, and after a second one these words are the answer
+
+
+@pytest.mark.parametrize("bad, told", [(PLAIN, PLAIN), ("{bad", "stopped: invalid model reply (expected one JSON object)")])
+@pytest.mark.parametrize("verdict", ["add", "more", "change", "own", "after"])
+@pytest.mark.parametrize("typed", [None, "Play the game."])
+def test_words_said_while_it_thinks_are_not_lost_with_a_reply_that_ends_the_task(monkeypatch, tmp_path, bad, told, verdict, typed):
+    """The correction turn does not have the words, and its answer ends the task."""
+    s, log = listening(monkeypatch, tmp_path, [bad, bad, DONE], {WORDS: verdict}, delay=0.3)
+    drive(s, log, WORDS, typed=typed)
+    turns = read_turns(log)
+    assert sum(WORDS in t["text"] for t in turns) == 1
+    if verdict == "change":  # this cuts the reply, and the next turn has the words
+        assert "Instruction: Play the game. And times two.\n" in turns[1]["text"]
+        return
+    assert WORDS in turns[-1]["text"] and [m["text"] for m in sent(s, "agent.message")][-1] == "finished the rest"
+    if verdict in ("add", "more"):  # they came too late for the task, so they are a request of their own
+        assert [m["text"] for m in sent(s, "agent.message")][0] == told
+        assert "Instruction: And times two.\n" in turns[-1]["text"]
+        assert [asked for asked, _ in s.model.history] == ["Play the game.", WORDS]
+
+
+def test_several_things_said_while_it_thinks_stay_in_order(monkeypatch, tmp_path):
+    said = [WORDS, "Then add one.", "And show it."]
+    s, log = listening(monkeypatch, tmp_path, [PLAIN, PLAIN, DONE], dict.fromkeys(said, "add"), delay=0.3)
+    drive(s, log, *said)
+    assert f"Instruction: {' '.join(said)}\n" in read_turns(log)[-1]["text"]
+
+
+@pytest.mark.parametrize("judge_delay", [0, 0.1, 0.2, 0.28, 0.3, 0.32, 0.4])
+@pytest.mark.parametrize("replies", [[DONE, DONE], [CLICK, DONE], [PLAIN, PLAIN, DONE]])
+def test_words_that_arrive_as_the_reply_comes_are_kept(monkeypatch, tmp_path, judge_delay, replies):
+    """Whichever is first, the words are in a turn of the planner, once as something new."""
+    s, log = listening(monkeypatch, tmp_path, replies, {WORDS: "add"}, delay=0.3, judge_delay=judge_delay)
+
+    async def scenario():
+        s.model.start()
+        s.on_final("Play the game.")
+        await wait_turns(log, 1)
+        s.on_final(WORDS)
+        while s.is_busy() or s.queue or s.judged:
+            await asyncio.sleep(0.01)
+        await s.model.close()
+    asyncio.run(asyncio.wait_for(scenario(), 15))
+    assert WORDS in read_turns(log)[-1]["text"] and not s.model.heard
+
+
+def test_words_said_while_a_step_runs_are_kept_when_the_next_reply_ends_the_task(monkeypatch, tmp_path):
+    s, log = listening(monkeypatch, tmp_path, ['{"plan":[{"action":"click","target":"e1"}]}', PLAIN, PLAIN, DONE], {WORDS: "add"})
+
+    async def scenario():
+        s.model.start()
+        s.on_final("Play the game.")
+        await wait_turns(log, 3)  # the correction turn of the second reply
+        s.on_final(WORDS)
+        while s.is_busy() or s.queue or s.judged:
+            await asyncio.sleep(0.01)
+        await s.model.close()
+    monkeypatch.setenv("FAKE_DELAYS", json.dumps({"2": 0.3}))
+    asyncio.run(asyncio.wait_for(scenario(), 15))
+    assert "Instruction: And times two.\n" in read_turns(log)[-1]["text"]
+
+
+@pytest.mark.parametrize("said, verdict", [("Stop.", "stop"), ("Half of them are blue.", "no")])
+def test_a_stop_or_talk_in_the_room_leaves_nothing_to_do_after_such_a_reply(monkeypatch, tmp_path, said, verdict):
+    s, log = listening(monkeypatch, tmp_path, [PLAIN, PLAIN, DONE], {WORDS: "add", said: verdict}, delay=0.3)
+
+    async def scenario():
+        s.model.start()
+        s.on_final("Play the game.")
+        await wait_turns(log, 1)
+        if verdict == "stop":
+            s.on_final(WORDS)
+            while WORDS not in s.model.heard:
+                await asyncio.sleep(0.01)
+        s.on_final(said)
+        while s.is_busy() or s.queue or s.judged:
+            await asyncio.sleep(0.01)
+        await s.model.close()
+    asyncio.run(asyncio.wait_for(scenario(), 15))
+    assert all(WORDS not in t["text"] and said not in t["text"] for t in read_turns(log))
+    assert len(sent(s, "agent.message")) == 1

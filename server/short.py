@@ -129,7 +129,8 @@ def listed(s):
 
 
 def step_of(answer, ids, view):
-    """The answer as a step with global points, or None when it is left to the planner."""
+    """The answer as a step with global points, or None when it is left to the planner. So is a scroll: it names no place, and only
+    the planner knows how far. A step that cannot run would hold up the plan behind it for STEP_S."""
     line = next((l for l in answer.splitlines() if l.strip()), "").strip().strip("`* ")
     verb, _, arg = line.partition(" ")
     verb, arg = verb.lower(), arg.strip()
@@ -153,7 +154,6 @@ def step_of(answer, ids, view):
         return None
     return {"type": {"action": "type", "text": arg},
             "key": {"action": "key", "keys": [k.strip().lower() for k in arg.split("+")]},
-            "scroll": {"action": "scroll", "dx": 0, "dy": 400 if "down" in arg else -400},
             "open": {"action": "open_app", "app": arg}}.get(verb)
 
 
