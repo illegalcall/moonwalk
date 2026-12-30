@@ -47,7 +47,7 @@ KEY_PHRASES = {
     "go to top": ["cmd", "up"], "go to the top": ["cmd", "up"],
     "scroll to bottom": ["cmd", "down"], "scroll to the bottom": ["cmd", "down"],
     "go to bottom": ["cmd", "down"], "go to the bottom": ["cmd", "down"],
-    "scroll to the end": ["cmd", "down"], "scroll to the top of the page": ["cmd", "up"], "scroll to the bottom of the page": ["cmd", "down"],
+    "scroll to the top of the page": ["cmd", "up"], "scroll to the bottom of the page": ["cmd", "down"],
     "scroll to the end of the page": ["cmd", "down"],
     "minimize": ["cmd", "m"], "minimize this": ["cmd", "m"], "minimize window": ["cmd", "m"], "minimize this window": ["cmd", "m"],
     "minimize the window": ["cmd", "m"], "minimiza": ["cmd", "m"], "minimiza la ventana": ["cmd", "m"],

@@ -40,7 +40,8 @@ def test_parse(text, want):
 
 @pytest.mark.parametrize("text, want", [
     ("scroll down more", (None, [{"action": "scroll", "dx": 0, "dy": 600}])), ("scroll up a little more", (None, [{"action": "scroll", "dx": 0, "dy": -600}])),
-    ("scroll to the end", (None, [{"action": "key", "keys": ["cmd", "down"]}])), ("zoom in a bit", (None, [{"action": "zoom", "dir": "in"}])),
+    ("scroll to the end", None),  # cmd+down opens the selected item in Finder
+    ("zoom in a bit", (None, [{"action": "zoom", "dir": "in"}])),
     ("bring up Safari", ("Safari", [])), ("pull up youtube", (None, [{"action": "open_url", "url": "https://www.youtube.com"}])),
     ("press command S", (None, [S("save")])), ("press cmd+t", (None, [S("new_tab")])), ("minimize this", (None, [{"action": "key", "keys": ["cmd", "m"]}])),
     ("bring up the kids", None), ("scroll down more slowly", None), ("scroll down until the end", None), ("zoom in on the map", None),
