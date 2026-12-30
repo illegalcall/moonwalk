@@ -2,6 +2,12 @@
 
 Open an issue before a larger change. Keep a pull request to one topic, and say what changed and why.
 
+Every change goes into `main` through a pull request. All checks must be green, then a maintainer merges it. Your contribution is under the [Apache-2.0](LICENSE) license of this repository.
+
+A new or updated dependency needs a license that fits Apache-2.0 and its line in [THIRD_PARTY.md](THIRD_PARTY.md). A check looks at both.
+
+Be kind: the [code of conduct](CODE_OF_CONDUCT.md) applies here.
+
 ## Tests
 
 You need Xcode 26 or newer and [uv](https://docs.astral.sh/uv/).
@@ -23,6 +29,4 @@ Do not put real screens, names, addresses or keys in the repository or in an iss
 
 ## Security problems
 
-Do not open a public issue. On GitHub, open the Security tab of this repository and choose "Report a vulnerability"; only the maintainers see the report. Say which version or commit you used, what happens, and how to repeat it.
-
-What counts: something that makes Moonwalk act for somebody other than its user, reads or sends data it should not, or reaches the local server from outside the app.
+Do not open a public issue, see [SECURITY.md](SECURITY.md).
